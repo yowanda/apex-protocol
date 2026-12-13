@@ -24,6 +24,10 @@ class ApexProtocolDatabase extends Dexie {
 
 const db = new ApexProtocolDatabase();
 
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
 function validateWorldStateShape(raw: unknown): asserts raw is Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Format JSON tidak valid (bukan objek).');
@@ -38,29 +42,76 @@ function validateWorldStateShape(raw: unknown): asserts raw is Record<string, un
   if (!saveMeta || typeof saveMeta.saveId !== 'string' || typeof saveMeta.saveName !== 'string') {
     throw new Error('Backup rusak: saveMeta tidak valid.');
   }
-  if (!date || typeof date.season !== 'number' || typeof date.week !== 'number') {
+  if (!date || !isFiniteNum(date.season) || !isFiniteNum(date.week) || date.season < 1 || date.week < 1) {
     throw new Error('Backup rusak: data kalender tidak valid.');
   }
-  if (!obj.organizations || typeof obj.organizations !== 'object' || Object.keys(obj.organizations as object).length === 0) {
-    throw new Error('Backup rusak: daftar organisasi kosong/tidak valid.');
+  if (obj.activeMode !== 'MANAGER_CAREER' && obj.activeMode !== 'PLAYER_CAREER') {
+    throw new Error('Backup rusak: activeMode tidak dikenali.');
   }
-  if (!obj.players || typeof obj.players !== 'object') {
+  if (!obj.organizations || typeof obj.organizations !== 'object' || Array.isArray(obj.organizations)) {
+    throw new Error('Backup rusak: daftar organisasi tidak valid.');
+  }
+  const orgEntries = Object.values(obj.organizations as Record<string, unknown>);
+  if (orgEntries.length === 0) {
+    throw new Error('Backup rusak: daftar organisasi kosong.');
+  }
+  for (const o of orgEntries) {
+    const org = o as Record<string, unknown>;
+    if (
+      !org ||
+      typeof org.id !== 'string' ||
+      typeof org.name !== 'string' ||
+      !isFiniteNum(org.budget) ||
+      !Array.isArray(org.activeDivisions) ||
+      !org.facilities ||
+      !Array.isArray(org.sponsors)
+    ) {
+      throw new Error('Backup rusak: struktur salah satu organisasi korup.');
+    }
+  }
+
+  if (!obj.players || typeof obj.players !== 'object' || Array.isArray(obj.players)) {
     throw new Error('Backup rusak: data pemain tidak ditemukan.');
   }
-  if (!obj.leagues || typeof obj.leagues !== 'object') {
+  for (const pRaw of Object.values(obj.players as Record<string, unknown>)) {
+    const p = pRaw as Record<string, unknown>;
+    const st = p?.stats as Record<string, unknown> | undefined;
+    if (
+      !p ||
+      typeof p.id !== 'string' ||
+      !st ||
+      !isFiniteNum(st.mechanics) ||
+      !isFiniteNum(st.macro) ||
+      !isFiniteNum(p.stamina) ||
+      !isFiniteNum(p.morale)
+    ) {
+      throw new Error('Backup rusak: atribut pemain korup atau mengandung NaN.');
+    }
+  }
+
+  if (!obj.leagues || typeof obj.leagues !== 'object' || Array.isArray(obj.leagues)) {
     throw new Error('Backup rusak: data liga tidak ditemukan.');
   }
-  if (!mia || typeof mia.tensionScore !== 'number' || !mia.playerProfile) {
+  for (const lRaw of Object.values(obj.leagues as Record<string, unknown>)) {
+    const lg = lRaw as Record<string, unknown>;
+    if (!lg || !Array.isArray(lg.participatingOrgs) || !Array.isArray(lg.schedule)) {
+      throw new Error('Backup rusak: struktur liga tidak valid.');
+    }
+  }
+
+  if (!mia || !isFiniteNum(mia.tensionScore) || !mia.playerProfile || !Array.isArray(mia.currentBriefing)) {
     throw new Error('Backup rusak: data MIA tidak valid.');
   }
-  if (!board || typeof board.ceoTrust !== 'number') {
+  if (!board || !isFiniteNum(board.ceoTrust) || !isFiniteNum(board.managerReputation)) {
     throw new Error('Backup rusak: data BoardConfidence tidak valid.');
   }
-  if (!prng || typeof prng.state !== 'number') {
+  if (!prng || !isFiniteNum(prng.state)) {
     throw new Error('Backup rusak: state PRNG tidak valid.');
   }
   if (typeof obj.schemaVersion === 'number' && obj.schemaVersion > CURRENT_SCHEMA_VERSION) {
-    throw new Error(`Versi save (v${obj.schemaVersion}) lebih baru dari aplikasi saat ini (v${CURRENT_SCHEMA_VERSION}).`);
+    throw new Error(
+      `Versi save (v${obj.schemaVersion}) lebih baru dari aplikasi saat ini (v${CURRENT_SCHEMA_VERSION}).`
+    );
   }
 }
 
@@ -129,7 +180,6 @@ export async function importSaveFromJson(jsonString: string): Promise<WorldState
   validateWorldStateShape(parsed);
   const migrated = migrateWorldState(parsed);
 
-  // Hindari menimpa slot saveId eksisting secara diam-diam
   const existing = await db.saves.get(migrated.saveMeta.saveId);
   if (existing) {
     migrated.saveMeta = {

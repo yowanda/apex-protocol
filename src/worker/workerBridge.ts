@@ -6,6 +6,7 @@ import { DivisionId, OrgId, PlayerId, StaffId } from '../types/core';
 import { MatchTacticId } from '../types/division';
 import { PlayerWeeklyActionType, RetireToManagerOptions } from '../types/playerCareer';
 import { DivisionDelegationConfig } from '../types/staff';
+import { WorldState } from '../types/worldState';
 import {
   WorkerCommand,
   WorkerPayloadMap,
@@ -13,86 +14,198 @@ import {
   WorkerResponseEnvelope,
 } from './protocol';
 
-interface PendingRequest {
+interface ActiveRequest {
+  requestId: string;
   resolve: (value: unknown) => void;
   reject: (reason: Error) => void;
   timer: number;
 }
 
-const WORKER_TIMEOUT_MS = 15000;
+const WORKER_TIMEOUT_MS = 18000;
 
 export class SimWorkerBridge {
-  private worker!: Worker;
-  private pending = new Map<string, PendingRequest>();
+  private worker: Worker | null = null;
+  private active: ActiveRequest | null = null;
+  private queue: Promise<void> = Promise.resolve();
   private seq = 0;
+  private disposed = false;
+  private lastKnownSaveId: string | null = null;
+  private needsRehydrate = false;
 
   constructor() {
     this.spawnWorker();
   }
 
   private spawnWorker(): void {
-    this.worker = new Worker(new URL('./sim.worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    if (this.disposed) return;
+    try {
+      const w = new Worker(new URL('./sim.worker.ts', import.meta.url), {
+        type: 'module',
+      });
 
-    this.worker.onmessage = (event: MessageEvent<WorkerResponseEnvelope>) => {
-      const msg = event.data;
-      const entry = this.pending.get(msg.requestId);
-      if (!entry) return;
+      w.onmessage = (event: MessageEvent<WorkerResponseEnvelope>) => {
+        const msg = event.data;
+        if (!this.active || this.active.requestId !== msg.requestId) return;
 
-      window.clearTimeout(entry.timer);
-      this.pending.delete(msg.requestId);
-      if (msg.ok) {
-        entry.resolve(msg.data);
-      } else {
-        entry.reject(new Error(msg.error));
-      }
-    };
+        const req = this.active;
+        this.active = null;
+        window.clearTimeout(req.timer);
 
-    this.worker.onmessageerror = () => {
-      this.recoverFromCrash('Gagal membaca pesan dari Simulation Worker.');
-    };
+        if (msg.ok) {
+          req.resolve(msg.data);
+        } else {
+          req.reject(new Error(msg.error));
+        }
+      };
 
-    this.worker.onerror = (err) => {
-      this.recoverFromCrash(`Simulation Worker error: ${err.message || 'unknown'}`);
-    };
+      w.onmessageerror = () => {
+        this.recoverFromCrash('Gagal membaca pesan dari Simulation Worker.');
+      };
+
+      w.onerror = (err) => {
+        this.recoverFromCrash(`Simulation Worker error: ${err.message || 'unknown'}`);
+      };
+
+      this.worker = w;
+    } catch (err) {
+      this.worker = null;
+      console.error('[SimWorkerBridge] Failed to spawn worker:', err);
+    }
   }
 
   private recoverFromCrash(reason: string): void {
-    for (const entry of this.pending.values()) {
-      window.clearTimeout(entry.timer);
-      entry.reject(new Error(reason));
+    if (this.active) {
+      const req = this.active;
+      this.active = null;
+      window.clearTimeout(req.timer);
+      req.reject(new Error(reason));
     }
-    this.pending.clear();
-    try {
-      this.worker.terminate();
-    } catch {
-      // ignore
+    if (this.worker) {
+      try {
+        this.worker.terminate();
+      } catch {
+        // ignore
+      }
+      this.worker = null;
     }
+    this.needsRehydrate = Boolean(this.lastKnownSaveId);
     this.spawnWorker();
   }
 
-  private send<K extends WorkerCommand['type']>(
+  private dispatchDirect<K extends WorkerCommand['type']>(
     command: Extract<WorkerCommand, { type: K }>
   ): Promise<WorkerPayloadMap[K]> {
+    if (this.disposed) {
+      return Promise.reject(new Error('SimWorkerBridge sudah dihentikan.'));
+    }
+    if (!this.worker) {
+      this.spawnWorker();
+    }
+    if (!this.worker) {
+      return Promise.reject(new Error('Simulation Worker tidak dapat dijalankan di browser ini.'));
+    }
+
     const requestId = `req_${++this.seq}`;
     const envelope: WorkerRequestEnvelope = { requestId, command };
 
     return new Promise((resolve, reject) => {
       const timer = window.setTimeout(() => {
-        if (!this.pending.has(requestId)) return;
-        this.pending.delete(requestId);
-        this.recoverFromCrash(`Timeout (${WORKER_TIMEOUT_MS / 1000}s) saat memproses ${command.type}.`);
-        reject(new Error(`Simulasi timeout pada perintah ${command.type}. Worker telah di-restart.`));
+        if (!this.active || this.active.requestId !== requestId) return;
+        this.recoverFromCrash(
+          `Timeout (${WORKER_TIMEOUT_MS / 1000}s) saat memproses ${command.type}. Worker telah di-restart.`
+        );
       }, WORKER_TIMEOUT_MS);
 
-      this.pending.set(requestId, {
+      this.active = {
+        requestId,
         resolve: resolve as (value: unknown) => void,
         reject,
         timer,
-      });
-      this.worker.postMessage(envelope);
+      };
+
+      try {
+        this.worker!.postMessage(envelope);
+      } catch (err) {
+        // postMessage error (e.g. non-cloneable) should reject ONLY this request without killing healthy worker
+        if (this.active?.requestId === requestId) {
+          this.active = null;
+          window.clearTimeout(timer);
+        }
+        reject(
+          new Error(
+            err instanceof Error ? `Gagal mengirim perintah: ${err.message}` : 'Gagal mengirim perintah.'
+          )
+        );
+      }
     });
+  }
+
+  /**
+   * Serializes commands on the bridge side so timeout ONLY starts when a command actually executes,
+   * and auto-rehydrates the last active save if the worker was respawned after a crash.
+   */
+  private send<K extends WorkerCommand['type']>(
+    command: Extract<WorkerCommand, { type: K }>
+  ): Promise<WorkerPayloadMap[K]> {
+    if (this.disposed) {
+      return Promise.reject(new Error('SimWorkerBridge sudah dihentikan.'));
+    }
+
+    const task = this.queue.then(async () => {
+      const skipRehydrateTypes: WorkerCommand['type'][] = [
+        'NEW_GAME',
+        'LOAD_SAVE',
+        'IMPORT_SAVE',
+        'LIST_SAVES',
+        'DELETE_SAVE',
+        'GET_STATE',
+      ];
+      if (
+        this.needsRehydrate &&
+        this.lastKnownSaveId &&
+        !skipRehydrateTypes.includes(command.type)
+      ) {
+        this.needsRehydrate = false;
+        try {
+          await this.dispatchDirect({
+            type: 'LOAD_SAVE',
+            payload: { saveId: this.lastKnownSaveId },
+          });
+        } catch {
+          // If rehydrate fails, let the actual command report cleanly
+        }
+      }
+
+      const result = await this.dispatchDirect(command);
+
+      // Track active saveId for post-crash rehydration
+      if (command.type === 'NEW_GAME' || command.type === 'LOAD_SAVE') {
+        const st = result as WorldState | null;
+        if (st?.saveMeta?.saveId) {
+          this.lastKnownSaveId = st.saveMeta.saveId;
+          this.needsRehydrate = false;
+        }
+      } else if (command.type === 'IMPORT_SAVE') {
+        const imp = result as { importedState: WorldState };
+        if (imp?.importedState?.saveMeta?.saveId) {
+          this.lastKnownSaveId = imp.importedState.saveMeta.saveId;
+          this.needsRehydrate = false;
+        }
+      } else if (command.type === 'DELETE_SAVE' && (command as { payload: { saveId: string } }).payload.saveId === this.lastKnownSaveId) {
+        this.lastKnownSaveId = null;
+        this.needsRehydrate = false;
+      }
+
+      return result;
+    });
+
+    // Keep queue alive regardless of rejection
+    this.queue = task.then(
+      () => undefined,
+      () => undefined
+    );
+
+    return task;
   }
 
   public listSaves() { return this.send({ type: 'LIST_SAVES' }); }
@@ -145,12 +258,16 @@ export class SimWorkerBridge {
   public acceptJobOffer(offerId: string) { return this.send({ type: 'ACCEPT_JOB_OFFER', payload: { offerId } }); }
 
   public dispose(): void {
-    for (const entry of this.pending.values()) {
-      window.clearTimeout(entry.timer);
-      entry.reject(new Error('SimWorkerBridge disposed.'));
+    this.disposed = true;
+    if (this.active) {
+      window.clearTimeout(this.active.timer);
+      this.active.reject(new Error('SimWorkerBridge disposed.'));
+      this.active = null;
     }
-    this.pending.clear();
-    this.worker.terminate();
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
   }
 }
 

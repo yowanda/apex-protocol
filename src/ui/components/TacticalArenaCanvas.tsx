@@ -303,11 +303,15 @@ export const TacticalArenaCanvas: React.FC<TacticalArenaCanvasProps> = ({
         pulseRef.current *= 0.92;
       }
 
-      rafId = requestAnimationFrame(draw);
+      if (isPlaying || pulseRef.current > 0.02) {
+        rafId = requestAnimationFrame(draw);
+      }
     };
 
-    rafId = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(rafId);
+    draw();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, [
     divisionId,
     homeTheme.primary,

@@ -154,7 +154,7 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
         {
           id: `sp_${orgId}_1`,
           name: `${template.code} Main Partner`,
-          weeklyPayout: template.tier === 1 ? 48000 : template.tier === 2 ? 26000 : 11000,
+          weeklyPayout: template.tier === 1 ? 36000 : template.tier === 2 ? 19000 : 8500,
           weeksRemaining: 14,
           minReputationRequired: 10,
         },

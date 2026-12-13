@@ -299,6 +299,22 @@ export interface MicroCommentaryTick {
 /**
  * Micro-skirmish & pergeseran kontrol zona berbasis perbandingan kekuatan asli Home vs Away.
  */
+
+/**
+ * Deterministic float in [0, 1) from string seed (eliminates Math.random() reroll exploit).
+ */
+export function deterministicUnitFloat(seedKey: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seedKey.length; i += 1) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let t = (h + 0x6d2b79f5) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
 export function generateMicroCommentary(
   division: DivisionId,
   homeRoster: readonly PlayerEntity[],
@@ -307,10 +323,11 @@ export function generateMicroCommentary(
   momentum: number,
   mentality: TeamMentality,
   draft?: MatchDraftState,
-  phaseIndex = 1
+  phaseIndex = 1,
+  seedKey = 'micro_0'
 ): MicroCommentaryTick {
-  const homeActor = homeRoster[Math.floor(Math.random() * Math.max(1, homeRoster.length))];
-  const awayActor = awayRoster[Math.floor(Math.random() * Math.max(1, awayRoster.length))];
+  const homeActor = homeRoster[Math.floor(deterministicUnitFloat(seedKey + ':h') * Math.max(1, homeRoster.length))];
+  const awayActor = awayRoster[Math.floor(deterministicUnitFloat(seedKey + ':a') * Math.max(1, awayRoster.length))];
 
   const homeHero = homeActor && draft ? HERO_BY_ID[draft.homePicks[homeActor.id]] : undefined;
   const awayHero = awayActor && draft ? HERO_BY_ID[draft.awayPicks[awayActor.id]] : undefined;
@@ -335,13 +352,13 @@ export function generateMicroCommentary(
     draftEdge = (dEval.homeDraftMult - dEval.awayDraftMult) * 0.5;
   }
 
-  const zoneIndex = Math.floor(Math.random() * 3) as 0 | 1 | 2;
+  const zoneIndex = Math.floor(deterministicUnitFloat(seedKey + ':z') * 3) as 0 | 1 | 2;
   const winProb = clamp(
     0.5 + (homeAvg - awayAvg) * 0.012 + draftEdge + momentum * 0.0022,
     0.2,
     0.8
   );
-  const homeWins = Math.random() < winProb;
+  const homeWins = deterministicUnitFloat(seedKey + ':w') < winProb;
   const tempoMult = mentality === 'ALL_OUT' ? 1.3 : mentality === 'DEFENSIVE' ? 0.75 : 1.0;
   const zoneShift = Math.round((homeWins ? 5 : -5) * tempoMult);
 

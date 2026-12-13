@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MatchLiveModifiers, MatchOutcomeSummary, MatchSessionState } from '../core/matchEngine';
 import { FacilityKey, ManualTrainingFocus } from '../core/orgOperations';
 import { WeeklyTickResult } from '../core/timeEngine';
@@ -41,6 +41,8 @@ export const CommandCenterApp: React.FC = () => {
   const [showSaveManager, setShowSaveManager] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmNewCareer, setConfirmNewCareer] = useState(false);
+  const userActedRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [mode, setMode] = useState<GameMode>('MANAGER_CAREER');
@@ -51,20 +53,39 @@ export const CommandCenterApp: React.FC = () => {
 
   useEffect(() => {
     let mounted = true;
+    let skipAutoload = false;
+    try {
+      if (window.sessionStorage.getItem('apex_skip_autoload') === '1') {
+        skipAutoload = true;
+        window.sessionStorage.removeItem('apex_skip_autoload');
+      }
+    } catch {
+      // ignore
+    }
+
+    if (skipAutoload) {
+      setToastMsg('Mode Aman aktif: auto-load dilewati. Silakan pilih save lain atau mulai karier baru.');
+      return () => {
+        mounted = false;
+      };
+    }
+
     (async () => {
       try {
         const active = await simBridge.getState();
-        if (mounted && active) {
+        if (!mounted || userActedRef.current) return;
+        if (active) {
           setWorld(active);
           return;
         }
         const saves = await simBridge.listSaves();
-        if (mounted && saves.length > 0) {
+        if (!mounted || userActedRef.current) return;
+        if (saves.length > 0) {
           const latest = await simBridge.loadSave(saves[0].saveId);
-          if (mounted && latest) setWorld(latest);
+          if (mounted && !userActedRef.current && latest) setWorld(latest);
         }
       } catch (err) {
-        if (mounted) {
+        if (mounted && !userActedRef.current) {
           setErrorMsg(
             err instanceof Error ? err.message : 'Gagal menghubungi Simulation Worker.'
           );
@@ -77,6 +98,7 @@ export const CommandCenterApp: React.FC = () => {
   }, []);
 
   const runAction = async (fn: () => Promise<void>) => {
+    userActedRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setToastMsg(null);
@@ -414,7 +436,13 @@ export const CommandCenterApp: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setWorld(null)}
+                onClick={() => {
+                  userActedRef.current = true;
+                  simBridge.abandonMatch().catch(() => {});
+                  setMatchSession(null);
+                  setMatchOutcome(null);
+                  setWorld(null);
+                }}
                 className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
               >
                 Karier Baru
@@ -605,17 +633,39 @@ export const CommandCenterApp: React.FC = () => {
 
           <div className="flex items-center gap-2">
             <PwaInstallButton />
-            <button
-              type="button"
-              onClick={() => {
-                setWorld(null);
-                setMatchSession(null);
-                setMatchOutcome(null);
-              }}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-400 hover:border-slate-500 hover:text-white"
-            >
-              New Career
-            </button>
+            {confirmNewCareer ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    userActedRef.current = true;
+                    setConfirmNewCareer(false);
+                    simBridge.abandonMatch().catch(() => {});
+                    setMatchSession(null);
+                    setMatchOutcome(null);
+                    setWorld(null);
+                  }}
+                  className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300"
+                >
+                  Ya, Menu Awal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmNewCareer(false)}
+                  className="rounded-lg bg-slate-800 px-2 py-1.5 text-xs text-slate-300"
+                >
+                  Batal
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmNewCareer(true)}
+                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-400 hover:border-slate-500 hover:text-white"
+              >
+                New Career
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowSaveManager(true)}
@@ -730,6 +780,7 @@ export const CommandCenterApp: React.FC = () => {
                   session={matchSession}
                   outcome={matchOutcome}
                   busy={busy}
+                  isVisible={activeTab === 'MATCH'}
                   onStartMatch={handleStartMatch}
                   onAdvancePhase={handleAdvanceMatchPhase}
                   onResetMatch={handleAbandonMatch}
@@ -793,6 +844,7 @@ export const CommandCenterApp: React.FC = () => {
       {!seasonSummary && world.pendingEvent && (
         <RandomEventModal
           event={world.pendingEvent}
+          activeMode={world.activeMode}
           busy={busy}
           onResolve={handleResolveEvent}
         />

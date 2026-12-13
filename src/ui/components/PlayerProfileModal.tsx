@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { calculateTransferFee, getPlayerAverageStat } from '../../core/orgOperations';
+import { calculateTransferFee, getPlayerAverageStat, getRenewContractCost } from '../../core/orgOperations';
 import { DIVISION_REGISTRY } from '../../divisions';
 import { PlayerId } from '../../types/core';
 import { PlayerEntity } from '../../types/division';
@@ -186,19 +186,30 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
 
             {isManager && (
               <div className="flex justify-end gap-2">
-                {isOwnPlayer && onRenewContract && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      onRenewContract(player.id);
-                      onClose();
-                    }}
-                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                  >
-                    Perpanjang Kontrak (+28 mg)
-                  </button>
-                )}
+                {isOwnPlayer && onRenewContract && (() => {
+                  const rc = getRenewContractCost(player);
+                  const canPay = (org?.budget ?? 0) >= rc.signingBonus;
+                  return (
+                    <button
+                      type="button"
+                      disabled={busy || !rc.canRenew || !canPay}
+                      onClick={() => {
+                        onRenewContract(player.id);
+                        onClose();
+                      }}
+                      title={
+                        !rc.canRenew
+                          ? 'Perpanjangan dibuka saat sisa kontrak <= 14 minggu'
+                          : `Bonus tanda tangan $${rc.signingBonus.toLocaleString('en-US')}`
+                      }
+                      className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                    >
+                      {rc.canRenew
+                        ? `Perpanjang (+28 mg · $${rc.signingBonus.toLocaleString('en-US')})`
+                        : `Kontrak Aman (${player.contractWeeksLeft} mg)`}
+                    </button>
+                  );
+                })()}
                 {!isOwnPlayer && onSignPlayer && (
                   <button
                     type="button"

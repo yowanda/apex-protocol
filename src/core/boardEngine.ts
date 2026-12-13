@@ -80,7 +80,7 @@ export function acceptManagerJobOffer(state: WorldState, offerId: string): boole
   state.controlledOrgId = offer.orgId;
   const targetOrg = state.organizations[offer.orgId];
   if (targetOrg && targetOrg.budget < 20000) {
-    targetOrg.budget = Math.max(20000, offer.startingBudget);
+    targetOrg.budget = 20000;
   }
   state.board.isUnemployed = false;
   state.board.ceoTrust = 65;

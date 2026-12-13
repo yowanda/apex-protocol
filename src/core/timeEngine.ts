@@ -67,16 +67,15 @@ function processWeeklyEconomyAndRecovery(state: WorldState): void {
 
   for (const org of Object.values(state.organizations)) {
     // AI Auto-Sponsor Renewal agar ekonomi AI tidak runtuh setelah Musim 1
-    const isManagedByUser =
-      state.activeMode === 'MANAGER_CAREER' && org.id === state.controlledOrgId;
+    const isUserOrg = org.id === state.controlledOrgId;
 
-    if (!isManagedByUser && org.sponsors.length === 0) {
+    if (!isUserOrg && org.sponsors.length === 0) {
       const payoutByTier =
-        org.tier === 1 || org.tier === 4 ? 48000 : org.tier === 2 ? 26000 : 11000;
+        org.tier === 1 || org.tier === 4 ? 34000 : org.tier === 2 ? 18500 : 8200;
       org.sponsors.push({
         id: `sp_ai_${org.id}_s${state.date.season}w${state.date.week}`,
         name: `${org.shortCode} Global Partner`,
-        weeklyPayout: payoutByTier + Math.round(org.brandReputation * 60),
+        weeklyPayout: payoutByTier + Math.round(org.brandReputation * 20),
         weeksRemaining: 14,
         minReputationRequired: 10,
       });
@@ -113,9 +112,13 @@ function processWeeklyEconomyAndRecovery(state: WorldState): void {
 
     org.budget += sponsorIncome + mediaIncome - playerWages - staffWages;
 
-    // Lantai restrukturisasi AI agar tidak defisit ratusan ribu tanpa batas
-    if (!isManagedByUser && org.budget < -25000) {
-      org.budget = 15000;
+    // Lantai restrukturisasi AI murni (tidak berlaku untuk org user / avatar)
+    if (!isUserOrg && org.budget < -25000) {
+      org.budget = 10000;
+    }
+    // Konsekuensi hutang berat untuk user di Manager Career
+    if (isUserOrg && state.activeMode === 'MANAGER_CAREER' && org.budget < -25000) {
+      state.board.ceoTrust = clamp(state.board.ceoTrust - 6, 0, 100);
     }
 
     org.sponsors = org.sponsors

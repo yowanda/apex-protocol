@@ -79,6 +79,7 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
   const { playerCareer } = state;
 
   const [showRetirePanel, setShowRetirePanel] = useState(false);
+  const [confirmRetireStep, setConfirmRetireStep] = useState(false);
   const [retirePath, setRetirePath] =
     useState<RetireToManagerOptions['path']>('FOUND_NEW_ORG');
   const [newOrgName, setNewOrgName] = useState(
@@ -514,22 +515,46 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
               </div>
             )}
 
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  onRetireToManager({
-                    path: retirePath,
-                    newOrgName,
-                    newOrgCode,
-                    startingDivision: startingDiv,
-                  })
-                }
-                className="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
-              >
-                Konfirmasi Pensiun & Masuk Manager Career →
-              </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {confirmRetireStep ? (
+                <>
+                  <span className="text-xs font-semibold text-amber-300">
+                    Yakin pensiun permanen dari karier atlet?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRetireStep(false)}
+                    className="rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmRetireStep(false);
+                      onRetireToManager({
+                        path: retirePath,
+                        newOrgName,
+                        newOrgCode,
+                        startingDivision: startingDiv,
+                      });
+                    }}
+                    className="rounded-xl bg-rose-500 px-5 py-2 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
+                  >
+                    Ya, Pensiun Sekarang →
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmRetireStep(true)}
+                  className="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                >
+                  Konfirmasi Pensiun & Masuk Manager Career →
+                </button>
+              )}
             </div>
           </div>
         )}

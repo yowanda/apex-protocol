@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import { acceptManagerJobOffer, recordMatchForBoardUltimatum } from '../core/boardEngine';
+import { acceptManagerJobOffer } from '../core/boardEngine';
 import { recordLeagueFixtureResult } from '../core/leagueEngine';
 import {
   advanceMatchPhase,
@@ -29,7 +29,6 @@ import { SeededRng } from '../core/prng';
 import { advanceWeek } from '../core/timeEngine';
 import { EVENT_TEMPLATES_99 } from '../data/events/eventPack99';
 import { DIVISION_REGISTRY } from '../divisions';
-import { clamp } from '../divisions/helpers';
 import { applyEventChoice } from '../mia/eventDirector';
 import { evaluateMiaBriefing } from '../mia/utilityAI';
 import {
@@ -53,20 +52,40 @@ function requireState(): WorldState {
   return currentState;
 }
 
+/**
+ * Transactional mutation helper: clones state before mutating, saves to IndexedDB,
+ * and only commits to `currentState` if save succeeds (zero desync on quota/storage errors).
+ */
+async function mutateAndPersist<T>(
+  mutator: (draft: WorldState) => T
+): Promise<{ nextState: WorldState; result: T }> {
+  const base = requireState();
+  const draft = structuredClone(base);
+  const result = mutator(draft);
+  await saveWorldState(draft);
+  currentState = draft;
+  return { nextState: draft, result };
+}
+
 async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
   switch (cmd.type) {
     case 'LIST_SAVES':
       return listSaveSlots();
 
     case 'NEW_GAME': {
-      currentState = createNewGameWorldState(cmd.payload);
+      const next = createNewGameWorldState(cmd.payload);
+      await saveWorldState(next);
+      currentState = next;
       activeMatch = null;
-      await saveWorldState(currentState);
       return currentState;
     }
 
     case 'LOAD_SAVE': {
-      currentState = await loadWorldState(cmd.payload.saveId);
+      const loaded = await loadWorldState(cmd.payload.saveId);
+      if (!loaded) {
+        throw new Error('Slot save tidak ditemukan di IndexedDB.');
+      }
+      currentState = loaded;
       activeMatch = null;
       return currentState;
     }
@@ -81,10 +100,8 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
     }
 
     case 'EXPORT_SAVE': {
-      const target =
-        currentState?.saveMeta.saveId === cmd.payload.saveId
-          ? currentState
-          : await loadWorldState(cmd.payload.saveId);
+      // Selalu ekspor data tersimpan dari IndexedDB agar tidak pernah membocorkan state gagal simpan
+      const target = await loadWorldState(cmd.payload.saveId);
       if (!target) throw new Error('Slot save tidak ditemukan untuk diekspor.');
 
       const safeSlug = target.saveMeta.saveName
@@ -109,53 +126,51 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
       return currentState;
 
     case 'ADVANCE_WEEK': {
-      const state = requireState();
-      const tick = advanceWeek(state, EVENT_TEMPLATES_99);
-      await saveWorldState(state);
-      return { state, tick };
+      const { nextState, result: tick } = await mutateAndPersist((draft) =>
+        advanceWeek(draft, EVENT_TEMPLATES_99)
+      );
+      activeMatch = null;
+      return { state: nextState, tick };
     }
 
     case 'RESOLVE_EVENT': {
-      const state = requireState();
-      applyEventChoice(state, cmd.payload.choiceId, EVENT_TEMPLATES_99);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        applyEventChoice(draft, cmd.payload.choiceId, EVENT_TEMPLATES_99);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'HIRE_STAFF': {
-      const state = requireState();
-      if (state.activeMode !== 'MANAGER_CAREER' || !state.controlledOrgId) {
-        throw new Error('Hanya tersedia di mode Manager Career.');
-      }
-      const org = state.organizations[state.controlledOrgId];
-      const staff = state.staff[cmd.payload.staffId];
-      if (!org || !staff || staff.orgId !== null) {
-        throw new Error('Staf tidak tersedia untuk direkrut.');
-      }
-
-      const signingBonus = staff.weeklySalary * 2;
-      if (org.budget < signingBonus) {
-        throw new Error('Kas organisasi tidak cukup untuk biaya kontrak awal staf.');
-      }
-
-      org.budget -= signingBonus;
-      staff.orgId = org.id;
-      staff.assignedDivision = cmd.payload.assignDivision;
-      staff.contractWeeksLeft = 28;
-      org.staffIds.push(staff.id);
-
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        if (draft.activeMode !== 'MANAGER_CAREER' || !draft.controlledOrgId) {
+          throw new Error('Hanya tersedia di mode Manager Career.');
+        }
+        const org = draft.organizations[draft.controlledOrgId];
+        const staff = draft.staff[cmd.payload.staffId];
+        if (!org || !staff || staff.orgId !== null) {
+          throw new Error('Staf tidak tersedia untuk direkrut.');
+        }
+        const signingBonus = staff.weeklySalary * 2;
+        if (org.budget < signingBonus) {
+          throw new Error('Kas organisasi tidak cukup untuk biaya kontrak awal staf.');
+        }
+        org.budget -= signingBonus;
+        staff.orgId = org.id;
+        staff.assignedDivision = cmd.payload.assignDivision;
+        staff.contractWeeksLeft = 28;
+        org.staffIds.push(staff.id);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'FIRE_STAFF': {
-      const state = requireState();
-      fireStaffFromOrg(state, cmd.payload.staffId);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        fireStaffFromOrg(draft, cmd.payload.staffId);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'ABANDON_MATCH': {
@@ -164,114 +179,117 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
     }
 
     case 'UPDATE_DELEGATION': {
-      const state = requireState();
-      if (!state.controlledOrgId) throw new Error('Tidak ada organisasi aktif.');
-      const org = state.organizations[state.controlledOrgId];
-      const current = org.delegation[cmd.payload.divisionId] ?? {
-        trainingSchedule: 'PLAYER',
-        scrimBooking: 'PLAYER',
-        mediaResponses: 'PLAYER',
-        minorContracts: 'PLAYER',
-        matchControl: 'PLAYER',
-      };
-      org.delegation[cmd.payload.divisionId] = { ...current, ...cmd.payload.patch };
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        if (!draft.controlledOrgId) throw new Error('Tidak ada organisasi aktif.');
+        const org = draft.organizations[draft.controlledOrgId];
+        const current = org.delegation[cmd.payload.divisionId] ?? {
+          trainingSchedule: 'PLAYER',
+          scrimBooking: 'PLAYER',
+          mediaResponses: 'PLAYER',
+          minorContracts: 'PLAYER',
+          matchControl: 'PLAYER',
+        };
+        org.delegation[cmd.payload.divisionId] = { ...current, ...cmd.payload.patch };
+      });
+      return nextState;
     }
 
     case 'SIGN_PLAYER': {
-      const state = requireState();
-      signPlayerToOrg(state, cmd.payload.playerId);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        signPlayerToOrg(draft, cmd.payload.playerId);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'RELEASE_PLAYER': {
-      const state = requireState();
-      releasePlayerFromOrg(state, cmd.payload.playerId);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        releasePlayerFromOrg(draft, cmd.payload.playerId);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'RENEW_CONTRACT': {
-      const state = requireState();
-      renewPlayerContract(state, cmd.payload.playerId);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        renewPlayerContract(draft, cmd.payload.playerId);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'SIGN_SPONSOR': {
-      const state = requireState();
-      signSponsorContract(state, cmd.payload.templateId);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        signSponsorContract(draft, cmd.payload.templateId);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'EXPAND_DIVISION': {
-      const state = requireState();
-      const rng = new SeededRng(state.prng);
-      expandOrganizationDivision(state, cmd.payload.divisionId, rng);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        const rng = new SeededRng(draft.prng);
+        expandOrganizationDivision(draft, cmd.payload.divisionId, rng);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'UPGRADE_FACILITY': {
-      const state = requireState();
-      upgradeOrgFacility(state, cmd.payload.facility);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        upgradeOrgFacility(draft, cmd.payload.facility);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'MANUAL_TRAINING': {
-      const state = requireState();
-      const rng = new SeededRng(state.prng);
-      const summary = runManualDivisionTraining(
-        state,
-        cmd.payload.divisionId,
-        cmd.payload.focus,
-        rng
-      );
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return { state, summary };
+      const { nextState, result: summary } = await mutateAndPersist((draft) => {
+        const rng = new SeededRng(draft.prng);
+        const msg = runManualDivisionTraining(
+          draft,
+          cmd.payload.divisionId,
+          cmd.payload.focus,
+          rng
+        );
+        evaluateMiaBriefing(draft);
+        return msg;
+      });
+      return { state: nextState, summary };
     }
 
     case 'PLAYER_WEEKLY_ACTION': {
-      const state = requireState();
-      const rng = new SeededRng(state.prng);
-      const summary = performPlayerWeeklyAction(state, cmd.payload.action, rng);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return { state, summary };
+      const { nextState, result: summary } = await mutateAndPersist((draft) => {
+        const rng = new SeededRng(draft.prng);
+        const msg = performPlayerWeeklyAction(draft, cmd.payload.action, rng);
+        evaluateMiaBriefing(draft);
+        return msg;
+      });
+      return { state: nextState, summary };
     }
 
     case 'PLAYER_TRANSFER_ORG': {
-      const state = requireState();
-      transferPlayerToOrg(state, cmd.payload.targetOrgId);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        transferPlayerToOrg(draft, cmd.payload.targetOrgId);
+        evaluateMiaBriefing(draft);
+      });
+      return nextState;
     }
 
     case 'RETIRE_TO_MANAGER': {
-      const state = requireState();
-      const rng = new SeededRng(state.prng);
-      retirePlayerToManager(state, cmd.payload, rng);
-      evaluateMiaBriefing(state);
-      await saveWorldState(state);
-      return state;
+      const { nextState } = await mutateAndPersist((draft) => {
+        const rng = new SeededRng(draft.prng);
+        retirePlayerToManager(draft, cmd.payload, rng);
+        evaluateMiaBriefing(draft);
+      });
+      activeMatch = null;
+      return nextState;
     }
 
     case 'START_MATCH': {
       const state = requireState();
       if (!state.controlledOrgId) throw new Error('Tidak ada organisasi aktif.');
-      const matchId = `m_${state.date.season}_${state.date.week}_${Date.now()}`;
+      const matchId = `m_${state.date.season}_${state.date.week}_${cmd.payload.divisionId}_${cmd.payload.awayOrgId}`;
       const divMod = DIVISION_REGISTRY[cmd.payload.divisionId];
       const metaMods = state.divisionMeta[cmd.payload.divisionId]?.metaModifiers ?? {};
       const smartAwayTactic = [...divMod.tactics].sort(
@@ -290,34 +308,37 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
     }
 
     case 'ADVANCE_MATCH_PHASE': {
-      const state = requireState();
+      const baseState = requireState();
       if (!activeMatch) throw new Error('Tidak ada sesi pertandingan aktif.');
       if (activeMatch.isFinished) {
         return {
           session: activeMatch,
           phaseResult: null,
           outcome: finalizeMatchOutcome(activeMatch),
-          state,
+          state: baseState,
         };
       }
 
-      const homeOrg = state.organizations[activeMatch.homeOrgId];
-      const awayOrg = state.organizations[activeMatch.awayOrgId];
-      const divId = activeMatch.divisionId;
+      const matchDraft = structuredClone(activeMatch);
+      const stateDraft = structuredClone(baseState);
+
+      const homeOrg = stateDraft.organizations[matchDraft.homeOrgId];
+      const awayOrg = stateDraft.organizations[matchDraft.awayOrgId];
+      const divId = matchDraft.divisionId;
 
       const homeRoster = (homeOrg?.rosters[divId] ?? [])
-        .map((id) => state.players[id])
+        .map((id) => stateDraft.players[id])
         .filter((p) => Boolean(p) && !p.isRetired);
       const awayRoster = (awayOrg?.rosters[divId] ?? [])
-        .map((id) => state.players[id])
+        .map((id) => stateDraft.players[id])
         .filter((p) => Boolean(p) && !p.isRetired);
 
-      const rng = new SeededRng(state.prng);
+      const rng = new SeededRng(stateDraft.prng);
       const phaseResult = advanceMatchPhase(
-        activeMatch,
+        matchDraft,
         homeRoster,
         awayRoster,
-        state.divisionMeta[divId],
+        stateDraft.divisionMeta[divId],
         rng,
         cmd.payload.overrideHomeTactic,
         undefined,
@@ -325,81 +346,84 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
       );
 
       let outcome = null;
-      if (activeMatch.isFinished) {
-        outcome = finalizeMatchOutcome(activeMatch);
-        const homeWon = outcome.winnerOrgId === activeMatch.homeOrgId;
+      if (matchDraft.isFinished) {
+        outcome = finalizeMatchOutcome(matchDraft);
+        const homeWon = outcome.winnerOrgId === matchDraft.homeOrgId;
 
-        const matchingFixture = Object.values(state.leagues)
+        const matchingFixture = Object.values(stateDraft.leagues)
           .filter((lg) => lg.division === divId)
           .flatMap((lg) => lg.schedule)
           .find(
             (fx) =>
-              fx.season === state.date.season &&
-              fx.week === state.date.week &&
+              fx.season === stateDraft.date.season &&
+              fx.week === stateDraft.date.week &&
               fx.status === 'SCHEDULED' &&
-              ((fx.homeOrgId === activeMatch!.homeOrgId &&
-                fx.awayOrgId === activeMatch!.awayOrgId) ||
-                (fx.homeOrgId === activeMatch!.awayOrgId &&
-                  fx.awayOrgId === activeMatch!.homeOrgId))
+              ((fx.homeOrgId === matchDraft.homeOrgId &&
+                fx.awayOrgId === matchDraft.awayOrgId) ||
+                (fx.homeOrgId === matchDraft.awayOrgId &&
+                  fx.awayOrgId === matchDraft.homeOrgId))
           );
 
         if (matchingFixture) {
-          const isFlipped = matchingFixture.homeOrgId !== activeMatch.homeOrgId;
+          // Hanya laga resmi liga/playoff yang mencatat klasemen, ultimatum CEO, dan XP potensi (anti-farming rematch!)
+          const isFlipped = matchingFixture.homeOrgId !== matchDraft.homeOrgId;
           const alignedOutcome = isFlipped
             ? { ...outcome, homeScore: outcome.awayScore, awayScore: outcome.homeScore }
             : outcome;
-          recordLeagueFixtureResult(state, matchingFixture, alignedOutcome);
-        } else {
+          recordLeagueFixtureResult(stateDraft, matchingFixture, alignedOutcome);
+
           for (const p of homeRoster) {
-            p.stamina = clamp(p.stamina - outcome.staminaCost, 0, 100);
-            p.morale = clamp(
-              p.morale + (homeWon ? outcome.moraleDeltaWinner : outcome.moraleDeltaLoser),
-              0,
-              100
+            p.careerMatches = (p.careerMatches ?? 0) + 1;
+            const xpReward = homeWon ? 42 : 24;
+            applyPotentialDrivenGrowth(
+              p,
+              ['mechanics', 'macro', 'composure', 'synergy', 'consistency'],
+              p.id === stateDraft.controlledPlayerId ? xpReward + 18 : xpReward,
+              rng
             );
           }
-          const prevWr = state.mia.playerProfile.recentWinRateByDiv[divId] ?? 0.5;
-          state.mia.playerProfile.recentWinRateByDiv[divId] = Number(
-            (prevWr * 0.8 + (homeWon ? 1 : 0) * 0.2).toFixed(2)
-          );
-          recordMatchForBoardUltimatum(state, homeWon);
-        }
-
-        state.mia.playerProfile.preferredStyleByDiv[divId] = activeMatch.activeTactics.home;
-
-        // Kembangkan XP potensi pemain setelah bertanding live
-        for (const p of homeRoster) {
-          p.careerMatches = (p.careerMatches ?? 0) + 1;
-          const xpReward = homeWon ? 42 : 24;
-          applyPotentialDrivenGrowth(
-            p,
-            ['mechanics', 'macro', 'composure', 'synergy', 'consistency'],
-            p.id === state.controlledPlayerId ? xpReward + 18 : xpReward,
-            rng
+        } else {
+          // Laga persahabatan / scrim non-jadwal: tidak bisa dipakai farming XP, win rate, atau ultimatum
+          matchDraft.logs.push(
+            '[EXHIBITION] Laga di luar jadwal resmi liga (tidak memengaruhi klasemen, XP, atau Ultimatum CEO).'
           );
         }
-        evaluateMiaBriefing(state);
-        await saveWorldState(state);
+
+        stateDraft.mia.playerProfile.preferredStyleByDiv[divId] = matchDraft.activeTactics.home;
+        evaluateMiaBriefing(stateDraft);
+
+        // Simpan dulu sebelum commit; jika save gagal, activeMatch & currentState tetap rollback utuh
+        await saveWorldState(stateDraft);
+        currentState = stateDraft;
       }
 
-      return { session: activeMatch, phaseResult, outcome, state };
+      activeMatch = matchDraft;
+      return { session: activeMatch, phaseResult, outcome, state: currentState ?? baseState };
     }
 
     case 'ACCEPT_JOB_OFFER': {
-      const state = requireState();
-      const accepted = acceptManagerJobOffer(state, cmd.payload.offerId);
-      if (accepted) {
-        evaluateMiaBriefing(state);
-        await saveWorldState(state);
-      }
-      return { accepted, state };
+      const { nextState, result: accepted } = await mutateAndPersist((draft) => {
+        const ok = acceptManagerJobOffer(draft, cmd.payload.offerId);
+        if (ok) evaluateMiaBriefing(draft);
+        return ok;
+      });
+      if (accepted) activeMatch = null;
+      return { accepted, state: nextState };
+    }
+
+    default: {
+      const unknownType = (cmd as { type?: string }).type ?? 'UNKNOWN';
+      throw new Error(`Perintah worker tidak dikenal: ${unknownType}`);
     }
   }
 }
 
 let commandQueue: Promise<void> = Promise.resolve();
 
-const workerSelf = self as unknown as { onmessage: ((ev: MessageEvent<WorkerRequestEnvelope>) => void) | null; postMessage: (msg: WorkerResponseEnvelope) => void };
+const workerSelf = self as unknown as {
+  onmessage: ((ev: MessageEvent<WorkerRequestEnvelope>) => void) | null;
+  postMessage: (msg: WorkerResponseEnvelope) => void;
+};
 
 workerSelf.onmessage = (event: MessageEvent<WorkerRequestEnvelope>) => {
   const { requestId, command } = event.data;

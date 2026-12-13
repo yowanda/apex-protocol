@@ -1,8 +1,11 @@
 import React from 'react';
+import { clamp } from '../../divisions/helpers';
+import { GameMode } from '../../types/core';
 import { HydratedEventInstance } from '../../types/event';
 
 interface RandomEventModalProps {
   event: HydratedEventInstance;
+  activeMode: GameMode;
   busy: boolean;
   onResolve: (choiceId: string) => void;
 }
@@ -17,24 +20,33 @@ const CATEGORY_BADGE: Record<HydratedEventInstance['category'], string> = {
 
 function formatResolvedBudget(
   expr: number | string,
-  slots: Record<string, string | number>
+  slots: Record<string, string | number>,
+  activeMode: GameMode
 ): string {
+  let rawTotal = 0;
   if (typeof expr === 'number') {
-    return `${expr >= 0 ? '+' : '-'}$${Math.abs(expr).toLocaleString('en-US')}`;
+    rawTotal = expr;
+  } else {
+    const trimmed = expr.trim();
+    const sign = trimmed.startsWith('-') ? -1 : 1;
+    const clean = trimmed.replace(/^[-+]/, '');
+    const [slotKey, multRaw] = clean.split('*');
+    const baseVal = Number(slots[slotKey] ?? 0);
+    const mult = multRaw ? Number(multRaw) : 1;
+    if (!Number.isFinite(baseVal) || !Number.isFinite(mult)) return String(expr);
+    rawTotal = Math.round(sign * baseVal * mult);
   }
-  const trimmed = expr.trim();
-  const sign = trimmed.startsWith('-') ? -1 : 1;
-  const clean = trimmed.replace(/^[-+]/, '');
-  const [slotKey, multRaw] = clean.split('*');
-  const baseVal = Number(slots[slotKey] ?? 0);
-  const mult = multRaw ? Number(multRaw) : 1;
-  if (!Number.isFinite(baseVal) || !Number.isFinite(mult)) return String(expr);
-  const total = Math.round(sign * baseVal * mult);
-  return `${total >= 0 ? '+' : '-'}$${Math.abs(total).toLocaleString('en-US')}`;
+
+  const finalTotal =
+    activeMode === 'PLAYER_CAREER'
+      ? clamp(Math.round(rawTotal * 0.25), -3500, 4500)
+      : rawTotal;
+  return `${finalTotal >= 0 ? '+' : '-'}$${Math.abs(finalTotal).toLocaleString('en-US')}`;
 }
 
 export const RandomEventModal: React.FC<RandomEventModalProps> = ({
   event,
+  activeMode,
   busy,
   onResolve,
 }) => {
@@ -73,34 +85,53 @@ export const RandomEventModal: React.FC<RandomEventModalProps> = ({
                 <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-slate-400">
                   {choice.effects.budgetDelta !== undefined && (
                     <span className="rounded bg-slate-950 px-2 py-0.5 font-mono text-emerald-300">
-                      Kas: {formatResolvedBudget(choice.effects.budgetDelta, event.resolvedSlots)}
+                      {activeMode === 'PLAYER_CAREER' ? 'Tabungan' : 'Kas'}:{' '}
+                      {formatResolvedBudget(
+                        choice.effects.budgetDelta,
+                        event.resolvedSlots,
+                        activeMode
+                      )}
                     </span>
                   )}
                   {choice.effects.moraleDelta !== undefined && (
                     <span className="rounded bg-slate-950 px-2 py-0.5">
-                      Moral: {choice.effects.moraleDelta > 0 ? `+${choice.effects.moraleDelta}` : choice.effects.moraleDelta}
+                      Moral:{' '}
+                      {choice.effects.moraleDelta > 0
+                        ? `+${choice.effects.moraleDelta}`
+                        : choice.effects.moraleDelta}
                     </span>
                   )}
                   {choice.effects.staminaDelta !== undefined && (
                     <span className="rounded bg-slate-950 px-2 py-0.5">
-                      Stamina: {choice.effects.staminaDelta > 0 ? `+${choice.effects.staminaDelta}` : choice.effects.staminaDelta}
+                      Stamina:{' '}
+                      {choice.effects.staminaDelta > 0
+                        ? `+${choice.effects.staminaDelta}`
+                        : choice.effects.staminaDelta}
                     </span>
                   )}
                   {choice.effects.reputationDelta !== undefined && (
                     <span className="rounded bg-slate-950 px-2 py-0.5">
-                      Reputasi: {choice.effects.reputationDelta > 0 ? `+${choice.effects.reputationDelta}` : choice.effects.reputationDelta}
+                      Reputasi:{' '}
+                      {choice.effects.reputationDelta > 0
+                        ? `+${choice.effects.reputationDelta}`
+                        : choice.effects.reputationDelta}
                     </span>
                   )}
-                  {choice.effects.scrimEfficiencyDelta !== undefined && choice.effects.scrimEfficiencyDelta !== 0 && (
-                    <span className="rounded bg-slate-950 px-2 py-0.5 text-cyan-300">
-                      Macro: {choice.effects.scrimEfficiencyDelta > 0 ? '+1' : '-1'}
-                    </span>
-                  )}
-                  {choice.effects.rivalRelationDelta !== undefined && choice.effects.rivalRelationDelta !== 0 && (
-                    <span className="rounded bg-slate-950 px-2 py-0.5 text-rose-300">
-                      Relasi Rival: {choice.effects.rivalRelationDelta > 0 ? `+${choice.effects.rivalRelationDelta}` : choice.effects.rivalRelationDelta}
-                    </span>
-                  )}
+                  {choice.effects.scrimEfficiencyDelta !== undefined &&
+                    choice.effects.scrimEfficiencyDelta !== 0 && (
+                      <span className="rounded bg-slate-950 px-2 py-0.5 text-cyan-300">
+                        Macro: {choice.effects.scrimEfficiencyDelta > 0 ? '+1' : '-1'}
+                      </span>
+                    )}
+                  {choice.effects.rivalRelationDelta !== undefined &&
+                    choice.effects.rivalRelationDelta !== 0 && (
+                      <span className="rounded bg-slate-950 px-2 py-0.5 text-rose-300">
+                        Relasi Rival:{' '}
+                        {choice.effects.rivalRelationDelta > 0
+                          ? `+${choice.effects.rivalRelationDelta}`
+                          : choice.effects.rivalRelationDelta}
+                      </span>
+                    )}
                 </div>
               </button>
             ))}

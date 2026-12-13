@@ -32,6 +32,7 @@ export const StaffDelegationView: React.FC<StaffDelegationViewProps> = ({
   onUpdateDelegation,
 }) => {
   const [selectedDiv, setSelectedDiv] = useState<DivisionId>(org.activeDivisions[0] ?? 'moba');
+  const [confirmFireId, setConfirmFireId] = useState<string | null>(null);
 
   const hiredStaff: StaffEntity[] = org.staffIds
     .map((id) => state.staff[id])
@@ -117,14 +118,37 @@ export const StaffDelegationView: React.FC<StaffDelegationViewProps> = ({
                     ${st.weeklySalary.toLocaleString('en-US')}/mg · Sisa {st.contractWeeksLeft} mg · Adm {st.stats.administration}/20
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onFireStaff(st.id)}
-                  className="rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-500/30 disabled:opacity-40"
-                >
-                  Lepas Staf
-                </button>
+                {confirmFireId === st.id ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmFireId(null);
+                        onFireStaff(st.id);
+                      }}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-500"
+                    >
+                      Ya, Lepas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmFireId(null)}
+                      className="rounded-lg bg-slate-800 px-2 py-1.5 text-[11px] text-slate-300"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmFireId(st.id)}
+                    className="rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-500/30 disabled:opacity-40"
+                  >
+                    Lepas Staf
+                  </button>
+                )}
               </div>
             ))}
           </div>

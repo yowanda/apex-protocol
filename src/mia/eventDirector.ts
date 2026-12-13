@@ -30,10 +30,9 @@ function resolveSlotValue(
 ): string | number {
   const org = state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
   const roster = org
-    ? Object.values(org.rosters)
-        .flat()
-        .map((id) => (id ? state.players[id] : undefined))
-        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired)
+    ? Array.from(new Set(Object.values(org.rosters).flat().filter((id): id is string => Boolean(id))))
+        .map((id) => state.players[id])
+        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired && p.orgId === org.id)
     : [];
 
   switch (slotType) {
@@ -116,10 +115,9 @@ export function rollWeeklyEvent(
   const myTierRank = org ? tierRank(org.tier) : 1;
 
   const roster = org
-    ? Object.values(org.rosters)
-        .flat()
-        .map((id) => (id ? state.players[id] : undefined))
-        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired)
+    ? Array.from(new Set(Object.values(org.rosters).flat().filter((id): id is string => Boolean(id))))
+        .map((id) => state.players[id])
+        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired && p.orgId === org.id)
     : [];
   const avgMorale =
     roster.length > 0 ? roster.reduce((s, p) => s + p.morale, 0) / roster.length : 70;
@@ -210,14 +208,14 @@ export function applyEventChoice(
   const event = state.pendingEvent;
   if (!event) return;
 
-  const choice = event.choices.find((c) => c.id === choiceId) ?? event.choices[0];
+  const choice = event.choices.find((c) => c.id === choiceId);
+  if (!choice) throw new Error(`Pilihan event tidak valid: ${choiceId}`);
   const eff = choice.effects;
   const org = state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
   const roster = org
-    ? Object.values(org.rosters)
-        .flat()
-        .map((id) => (id ? state.players[id] : undefined))
-        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired)
+    ? Array.from(new Set(Object.values(org.rosters).flat().filter((id): id is string => Boolean(id))))
+        .map((id) => state.players[id])
+        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired && p.orgId === org.id)
     : [];
 
   if (eff.budgetDelta !== undefined) {
@@ -284,7 +282,11 @@ export function applyEventChoice(
   // Eksekusi scrimEfficiencyDelta sebagai peningkatan makro/synergy nyata pada roster
   if (eff.scrimEfficiencyDelta && eff.scrimEfficiencyDelta !== 0) {
     const statStep = eff.scrimEfficiencyDelta > 0 ? 1 : -1;
-    const activeDiv = org?.activeDivisions[0];
+    const slotDivDisplay = String(event.resolvedSlots['div'] ?? '');
+    const matchedDiv = (Object.keys(DIVISION_REGISTRY) as Array<keyof typeof DIVISION_REGISTRY>).find(
+      (d) => DIVISION_REGISTRY[d].displayName === slotDivDisplay
+    );
+    const activeDiv = matchedDiv ?? org?.activeDivisions[0];
     const scrimTargets =
       targetedRoster.length > 0
         ? targetedRoster

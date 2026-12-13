@@ -3,6 +3,7 @@ import {
   buildLivePlayEventForIndex,
   computeFairChoiceChance,
   createInitialZones,
+  deterministicUnitFloat,
   evaluateTouchlineShout,
   generateMicroCommentary,
   LiveInstruction,
@@ -36,6 +37,7 @@ interface MatchCenterViewProps {
   session: MatchSessionState | null;
   outcome: MatchOutcomeSummary | null;
   busy: boolean;
+  isVisible?: boolean;
   onStartMatch: (divisionId: DivisionId, awayOrgId: OrgId, homeTactic: MatchTacticId, draft?: MatchDraftState) => void;
   onAdvancePhase: (overrideTactic?: MatchTacticId, liveModifiers?: MatchLiveModifiers) => void;
   onResetMatch: () => void;
@@ -63,6 +65,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
   session,
   outcome,
   busy,
+  isVisible = true,
   onStartMatch,
   onAdvancePhase,
   onResetMatch,
@@ -84,6 +87,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
   const [mentality, setMentality] = useState<TeamMentality>('BALANCED');
   const [instruction, setInstruction] = useState<LiveInstruction>('STANDARD');
   const [showDraftBoard, setShowDraftBoard] = useState(false);
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
 
   // Real-time FM27 Zone Mode state
   const [isPlaying, setIsPlaying] = useState(true);
@@ -150,7 +154,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
 
   // 1.5 - 3 minute calibrated match clock + fair stat-based zone skirmishes
   useEffect(() => {
-    if (!session || session.isFinished || !isPlaying || activePlayEvent || busy) return;
+    if (!session || session.isFinished || !isPlaying || !isVisible || activePlayEvent || busy) return;
 
     let microCounter = 0;
     const awayCode = state.organizations[session.awayOrgId]?.shortCode ?? 'OPP';
@@ -172,7 +176,8 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
           currentMom,
           mentality,
           session.draft,
-          session.currentPhaseIndex
+          session.currentPhaseIndex,
+          `${session.matchId}:m:${microCounter}`
         );
         setActiveZoneIdx(micro.zoneIndex);
         setZones((prev) =>
@@ -195,7 +200,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
     }, 500);
 
     return () => window.clearInterval(timer);
-  }, [session, isPlaying, activePlayEvent, speed, busy, homeRoster, awayRoster, state.organizations, mentality]);
+  }, [session, isPlaying, isVisible, activePlayEvent, speed, busy, homeRoster, awayRoster, state.organizations, mentality]);
 
   // Trigger 5 Live Play Events across the match
   useEffect(() => {
@@ -231,7 +236,8 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
       phaseIndex: session.currentPhaseIndex,
     });
 
-    const succeeded = Math.random() < fairChance;
+    const evSeed = `${session.matchId}:ev:${activePlayEvent.eventIndex}:${choice.id}`;
+    const succeeded = deterministicUnitFloat(evSeed) < fairChance;
     const logMsg = succeeded ? choice.successLog : choice.failLog;
     const momShift = succeeded ? choice.successMomentum : choice.failMomentum;
     const zoneShift = succeeded ? choice.zoneShiftSuccess : choice.zoneShiftFail;
@@ -274,7 +280,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
       for (const p of homeRoster) {
         const cur = updated[p.id] ?? 6.5;
         updated[p.id] = Number(
-          clamp(cur + ratingShift + (Math.random() - 0.48) * 0.25, 4.5, 10.0).toFixed(1)
+          clamp(cur + ratingShift + (deterministicUnitFloat(`${evSeed}:${p.id}`) - 0.48) * 0.25, 4.5, 10.0).toFixed(1)
         );
       }
       return updated;
@@ -565,7 +571,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
           <TeamCrest orgId={org.id} shortCode={org.shortCode} size={46} />
           <div>
             <div className="text-[10px] font-bold tracking-wider text-cyan-400 uppercase">
-              HOME · {selectedTactic} ({mentality})
+              HOME · {session.activeTactics.home} ({mentality})
             </div>
             <div className="text-base font-black text-white">{org.name}</div>
           </div>
@@ -652,15 +658,38 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
                 {sp}x
               </button>
             ))}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onResetMatch}
-              title="Keluar & batalkan sesi live match saat ini"
-              className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
-            >
-              ✕ Keluar Match
-            </button>
+            {confirmAbandon ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setConfirmAbandon(false);
+                    onResetMatch();
+                  }}
+                  className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-500"
+                >
+                  Ya, Keluar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmAbandon(false)}
+                  className="rounded-lg bg-slate-800 px-2 py-1 text-[11px] text-slate-300"
+                >
+                  Batal
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmAbandon(true)}
+                title="Keluar & batalkan sesi live match saat ini"
+                className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+              >
+                ✕ Keluar Match
+              </button>
+            )}
             <button
               type="button"
               disabled={timeoutUsed || Boolean(activePlayEvent)}
@@ -698,7 +727,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
         zones={zones}
         activeZoneIndex={activeZoneIdx}
         momentum={combinedMomentum}
-        isPlaying={isPlaying && !session.isFinished && !activePlayEvent}
+        isPlaying={isVisible && isPlaying && !session.isFinished && !activePlayEvent}
         progressRatio={clockProgress / 100}
         speed={speed}
         highlightPulse={highlightPulse}
@@ -860,7 +889,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4">
           <div>
             <div className="text-base font-black text-emerald-300">
-              {outcome?.winnerOrgId === org.id ? '🏆 VICTORY!' : 'DEFEAT'} ({session.homeScore} –{' '}
+              {(outcome?.winnerOrgId ?? (session.homeScore >= session.awayScore ? session.homeOrgId : session.awayOrgId)) === org.id ? '🏆 VICTORY!' : 'DEFEAT'} ({session.homeScore} –{' '}
               {session.awayScore})
             </div>
             <div className="text-xs text-slate-300">
