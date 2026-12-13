@@ -12,13 +12,15 @@ import {
   PhaseEvaluationResult,
   PlayerEntity,
 } from '../types/division';
-import { TeamMentality } from './livePlayEvents';
+import { LiveInstruction, TeamMentality } from './livePlayEvents';
+import { PrngState } from '../types/worldState';
 import { SeededRng } from './prng';
 
 export interface MatchLiveModifiers {
   homeMomentumShift?: number; // Net momentum shift from Live Play Events, Shouts & Timeout
   homeZoneBonus?: number;     // -0.06 to +0.06 multiplier from net Tactical Zone control
   homeMentality?: TeamMentality;
+  homeInstruction?: LiveInstruction;
 }
 
 export interface MatchSessionState {
@@ -33,6 +35,7 @@ export interface MatchSessionState {
   momentum: number; // -100 to 100
   activeTactics: { home: MatchTacticId; away: MatchTacticId };
   draft?: MatchDraftState;
+  matchPrng?: PrngState;
   aiTimeoutUsed: boolean;
   staminaCostOverride?: number;
   logs: string[];
@@ -61,7 +64,8 @@ export function createMatchSession(
   awayOrgId: OrgId,
   homeTactic?: MatchTacticId,
   awayTactic?: MatchTacticId,
-  draft?: MatchDraftState
+  draft?: MatchDraftState,
+  matchPrng?: PrngState
 ): MatchSessionState {
   const mod = DIVISION_REGISTRY[divisionId];
   const initLogs = [`Pertandingan ${mod.displayName} dimulai!`];
@@ -90,6 +94,7 @@ export function createMatchSession(
       away: awayTactic ?? mod.tactics[0],
     },
     draft,
+    matchPrng: matchPrng ? structuredClone(matchPrng) : undefined,
     aiTimeoutUsed: false,
     logs: initLogs,
     latestMiaHint: null,
@@ -157,15 +162,29 @@ export function advanceMatchPhase(
     );
   }
 
-  if (liveModifiers?.homeMentality) {
-    session.staminaCostOverride =
-      liveModifiers.homeMentality === 'ALL_OUT'
+  let instructionPowerMult = 1.0;
+  let instructionStaminaDelta = 0;
+  if (liveModifiers?.homeInstruction === 'HIGH_TEMPO') {
+    instructionPowerMult = 1.02;
+    instructionStaminaDelta = 2;
+  } else if (liveModifiers?.homeInstruction === 'PLAY_SAFE') {
+    instructionPowerMult = 0.985;
+    instructionStaminaDelta = -2;
+  } else if (liveModifiers?.homeInstruction === 'TARGET_CARRY') {
+    instructionPowerMult = 1.015;
+    instructionStaminaDelta = 1;
+  }
+
+  if (liveModifiers?.homeMentality || liveModifiers?.homeInstruction) {
+    const baseSta =
+      liveModifiers?.homeMentality === 'ALL_OUT'
         ? 15
-        : liveModifiers.homeMentality === 'ATTACKING'
+        : liveModifiers?.homeMentality === 'ATTACKING'
           ? 13
-          : liveModifiers.homeMentality === 'DEFENSIVE'
+          : liveModifiers?.homeMentality === 'DEFENSIVE'
             ? 9
             : 11;
+    session.staminaCostOverride = clamp(baseSta + instructionStaminaDelta, 7, 18);
   }
 
   // 1. Base Power dari Stat Pemain + Stamina + Moral + Taktik + Meta Patch
@@ -192,7 +211,7 @@ export function advanceMatchPhase(
   const zoneMult = 1 + clamp(liveModifiers?.homeZoneBonus ?? 0, -0.06, 0.06);
 
   const adjustedHomePower = Number(
-    (baseResult.homePower * draftEval.homeDraftMult * zoneMult).toFixed(1)
+    (baseResult.homePower * draftEval.homeDraftMult * zoneMult * instructionPowerMult).toFixed(1)
   );
   const adjustedAwayPower = Number(
     (baseResult.awayPower * draftEval.awayDraftMult).toFixed(1)

@@ -16,7 +16,8 @@ export function evaluateProgressDirectives(state: WorldState): void {
   const { mia, date } = state;
   for (const [divKey, wr] of Object.entries(mia.playerProfile.recentWinRateByDiv)) {
     const divId = divKey as DivisionId;
-    if (wr !== undefined && wr >= 0.72) {
+    const hasPreferredStyle = Boolean(mia.playerProfile.preferredStyleByDiv[divId]);
+    if (hasPreferredStyle && wr !== undefined && wr >= 0.75) {
       const alreadyArmed = mia.activeDirectives.some(
         (d) => d.type === 'COUNTER_META' && d.targetDivision === divId && d.status === 'ARMED'
       );

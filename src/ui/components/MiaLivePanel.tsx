@@ -11,11 +11,11 @@ interface MiaLivePanelProps {
 }
 
 const MOOD_STYLES: Record<MiaMood, string> = {
-  CRISIS: 'border-rose-500/70 bg-rose-950/40 text-rose-200',
-  WARNING: 'border-amber-500/70 bg-amber-950/40 text-amber-200',
-  STRATEGIC: 'border-cyan-500/70 bg-cyan-950/40 text-cyan-200',
-  ANALYTICAL: 'border-indigo-500/70 bg-indigo-950/40 text-indigo-200',
-  CONFIDENT: 'border-emerald-500/70 bg-emerald-950/40 text-emerald-200',
+  CRISIS: 'border-rose-400/80 bg-rose-950/60 text-rose-100',
+  WARNING: 'border-amber-400/80 bg-amber-950/55 text-amber-100',
+  STRATEGIC: 'border-sky-400/70 bg-blue-950/75 text-sky-100',
+  ANALYTICAL: 'border-indigo-400/70 bg-indigo-950/70 text-indigo-100',
+  CONFIDENT: 'border-emerald-400/70 bg-emerald-950/60 text-emerald-100',
 };
 
 export const MiaLivePanel: React.FC<MiaLivePanelProps> = ({
@@ -34,20 +34,22 @@ export const MiaLivePanel: React.FC<MiaLivePanelProps> = ({
   };
 
   return (
-    <aside className="flex h-full flex-col gap-4 rounded-2xl border border-slate-800/90 bg-slate-900/90 p-4 backdrop-blur">
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+    <aside className="bs-panel flex h-full flex-col gap-4 rounded-2xl p-4">
+      <div className="flex items-center justify-between gap-3 border-b-2 border-blue-400/30 pb-3">
         <div className="flex items-center gap-3">
-          <MiaAvatar mood={topMood} size={42} />
+          <MiaAvatar mood={topMood} size={48} />
           <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-black tracking-wider text-cyan-400 uppercase">
-              MIA CO-PILOT
+            <span className="-skew-x-6 inline-block rounded bg-yellow-300 px-1.5 py-0.2 text-[9px] font-black text-slate-950 uppercase">
+              AI TRAINER
+            </span>
+            <h2 className="mt-0.5 text-sm font-black tracking-wide text-white uppercase">
+              COACH MIA
             </h2>
-            <p className="text-[11px] text-slate-400">Live Tactical & Utility AI</p>
           </div>
         </div>
-        <div className="rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-right">
-          <span className="block text-[9px] text-slate-500 uppercase">Tension</span>
-          <span className="font-mono text-xs font-bold text-cyan-300">{tensionScore}/100</span>
+        <div className="rounded-xl border border-sky-400/40 bg-slate-950/80 px-2.5 py-1 text-right">
+          <span className="block text-[9px] font-bold text-sky-300 uppercase">Hype</span>
+          <span className="font-mono text-xs font-black text-yellow-300">{tensionScore}/100</span>
         </div>
       </div>
 
@@ -55,45 +57,45 @@ export const MiaLivePanel: React.FC<MiaLivePanelProps> = ({
         {briefing.map((item) => (
           <div
             key={item.id}
-            className={`rounded-xl border p-3 transition ${MOOD_STYLES[item.mood]}`}
+            className={`rounded-2xl border-2 p-3 shadow-sm transition ${MOOD_STYLES[item.mood]}`}
           >
             <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold tracking-wider uppercase opacity-80">
+              <span className="-skew-x-6 rounded bg-black/35 px-1.5 py-0.5 text-[9px] font-black tracking-wider uppercase">
                 {item.category} · {item.mood}
               </span>
-              <span className="rounded bg-black/35 px-1.5 py-0.5 text-[10px] font-mono">
+              <span className="font-mono text-[10px] font-bold opacity-85">
                 P{(item.utilityScore * 100).toFixed(0)}
               </span>
             </div>
-            <h3 className="text-xs font-bold">{item.title}</h3>
-            <p className="mt-1 text-[11px] leading-relaxed opacity-90">{item.message}</p>
+            <h3 className="text-xs font-black text-white">{item.title}</h3>
+            <p className="mt-1 text-[11px] leading-relaxed opacity-95">{item.message}</p>
             {item.suggestedActionRoute && onNavigate && (
               <button
                 type="button"
                 onClick={() => handleQuickRoute(item.suggestedActionRoute)}
-                className="mt-2 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/20"
+                className="mt-2 rounded-lg bg-yellow-300 px-2.5 py-1 text-[10px] font-black text-slate-950 uppercase hover:bg-yellow-200"
               >
-                Tindak Lanjuti →
+                Go Now →
               </button>
             )}
           </div>
         ))}
       </div>
 
-      <div className="mt-auto border-t border-slate-800 pt-3">
-        <h3 className="mb-2 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-          Laporan Asisten Minggu Ini
+      <div className="mt-auto border-t border-blue-400/30 pt-3">
+        <h3 className="mb-2 text-[10px] font-black tracking-wider text-yellow-300 uppercase">
+          📋 Assistant Reports
         </h3>
         {delegationLogs.length === 0 ? (
-          <p className="text-xs text-slate-500">Belum ada tugas rutin yang didelegasikan.</p>
+          <p className="text-xs text-blue-300/75">Belum ada tugas rutin yang didelegasikan.</p>
         ) : (
           <ul className="space-y-2">
             {delegationLogs.map((log, idx) => (
               <li
                 key={`${log.staffId}_${log.task}_${idx}`}
-                className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-300"
+                className="bs-subcard rounded-xl p-2.5 text-[11px] text-blue-100"
               >
-                <span className="font-bold text-cyan-300">[{log.division.toUpperCase()}]</span>{' '}
+                <span className="font-black text-yellow-300">[{log.division.toUpperCase()}]</span>{' '}
                 {log.summary}
               </li>
             ))}

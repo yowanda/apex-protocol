@@ -64,9 +64,17 @@ function validateWorldStateShape(raw: unknown): asserts raw is Record<string, un
       !isFiniteNum(org.budget) ||
       !Array.isArray(org.activeDivisions) ||
       !org.facilities ||
-      !Array.isArray(org.sponsors)
+      !Array.isArray(org.sponsors) ||
+      !org.rosters ||
+      typeof org.rosters !== 'object' ||
+      !Array.isArray(org.staffIds)
     ) {
       throw new Error('Backup rusak: struktur salah satu organisasi korup.');
+    }
+    for (const rList of Object.values(org.rosters as Record<string, unknown>)) {
+      if (rList !== undefined && (!Array.isArray(rList) || rList.some((id) => typeof id !== 'string'))) {
+        throw new Error('Backup rusak: isi roster organisasi tidak valid.');
+      }
     }
   }
 
@@ -107,6 +115,21 @@ function validateWorldStateShape(raw: unknown): asserts raw is Record<string, un
   }
   if (!prng || !isFiniteNum(prng.state)) {
     throw new Error('Backup rusak: state PRNG tidak valid.');
+  }
+  if (!obj.staff || typeof obj.staff !== 'object' || Array.isArray(obj.staff)) {
+    throw new Error('Backup rusak: data staf tidak valid.');
+  }
+  if (obj.playerCareer !== undefined) {
+    const pc = obj.playerCareer as Record<string, unknown>;
+    if (!pc || typeof pc !== 'object' || !isFiniteNum(pc.personalWealth) || !isFiniteNum(pc.remainingEnergy)) {
+      throw new Error('Backup rusak: data playerCareer tidak valid.');
+    }
+  }
+  if (obj.careerHistory !== undefined) {
+    const ch = obj.careerHistory as Record<string, unknown>;
+    if (!ch || typeof ch !== 'object' || !Array.isArray(ch.trophies) || !Array.isArray(ch.seasons)) {
+      throw new Error('Backup rusak: data careerHistory tidak valid.');
+    }
   }
   if (typeof obj.schemaVersion === 'number' && obj.schemaVersion > CURRENT_SCHEMA_VERSION) {
     throw new Error(

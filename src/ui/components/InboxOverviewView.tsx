@@ -5,6 +5,7 @@ import { getAbsoluteWeek } from '../../mia/eventDirector';
 import { DivisionId, OrgId } from '../../types/core';
 import { PlayerEntity } from '../../types/division';
 import { OrganizationEntity, WorldState } from '../../types/worldState';
+import { getPlayerRarity, getStatGrade } from '../assets/arcadeGrades';
 import { PlayerAvatar } from './PlayerAvatar';
 import { TeamCrest } from './TeamCrest';
 
@@ -17,11 +18,17 @@ interface InboxOverviewViewProps {
   onSelectPlayer: (player: PlayerEntity) => void;
 }
 
-const TRAINING_OPTIONS: { id: ManualTrainingFocus; label: string; desc: string }[] = [
-  { id: 'MECHANICS', label: 'Fokus Mekanik', desc: '+1 Mechanics (Stamina -9)' },
-  { id: 'MACRO', label: 'Fokus Makro', desc: '+1 Macro (Stamina -7)' },
-  { id: 'SYNERGY', label: 'Team Synergy', desc: '+1 Synergy, +2 Moral (Stamina -6)' },
-  { id: 'RECOVERY', label: 'Pemulihan Total', desc: '+18 Stamina, +5 Moral' },
+const TRAINING_OPTIONS: {
+  id: ManualTrainingFocus;
+  icon: string;
+  label: string;
+  desc: string;
+  accent: string;
+}[] = [
+  { id: 'MECHANICS', icon: '⚡', label: 'Mechanics Drill', desc: '+1 MEK (STA -9)', accent: 'from-sky-500/25 to-blue-900/60 border-sky-400/60' },
+  { id: 'MACRO', icon: '🧠', label: 'Tactical Macro', desc: '+1 MAK (STA -7)', accent: 'from-indigo-500/25 to-blue-900/60 border-indigo-400/60' },
+  { id: 'SYNERGY', icon: '🤝', label: 'Team Synergy', desc: '+1 SYN, +2 MOR', accent: 'from-amber-500/25 to-blue-900/60 border-amber-400/60' },
+  { id: 'RECOVERY', icon: '💚', label: 'Spa & Recovery', desc: '+18 STA, +5 MOR', accent: 'from-emerald-500/25 to-blue-900/60 border-emerald-400/60' },
 ];
 
 export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
@@ -39,10 +46,9 @@ export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
     : org.activeDivisions[0] ?? 'moba';
   const manualTrainingDone = org.lastManualTrainingAbsWeek?.[activeTrainingDiv] === absWeek;
 
-  // Cari jadwal pertandingan terdekat milik tim pemain minggu ini
-  const nextFixture = Object.values(state.leagues)
+  const weekFixtures = Object.values(state.leagues)
     .flatMap((lg) => lg.schedule)
-    .find(
+    .filter(
       (fx) =>
         fx.season === state.date.season &&
         fx.week === state.date.week &&
@@ -50,6 +56,7 @@ export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
         (fx.homeOrgId === org.id || fx.awayOrgId === org.id)
     );
 
+  const nextFixture = weekFixtures[0] ?? null;
   const nextOpponent = nextFixture
     ? state.organizations[
         nextFixture.homeOrgId === org.id ? nextFixture.awayOrgId : nextFixture.homeOrgId
@@ -74,15 +81,15 @@ export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Row 1: Next Match Broadcast Card + Club Finance/Board Strip */}
+      {/* Row 1: Arcade Matchday Clash Card + Club KPIs */}
       <div className="grid gap-4 lg:grid-cols-12">
-        <section className="flex flex-col justify-between rounded-2xl border border-cyan-500/35 bg-gradient-to-br from-slate-900 via-slate-900 to-cyan-950/30 p-5 lg:col-span-7">
-          <div className="flex items-center justify-between">
-            <span className="rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-black tracking-wider text-cyan-300 uppercase">
-              Next Matchday · Week {state.date.week} ({state.date.phase})
+        <section className="bs-panel-gold bs-speedlines flex flex-col justify-between rounded-2xl p-5 lg:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <span className="-skew-x-6 rounded-lg bg-gradient-to-r from-yellow-300 to-amber-500 px-3 py-1 text-[10px] font-black tracking-wider text-slate-950 uppercase shadow">
+              ⚡ NEXT MATCHDAY · W{state.date.week} ({state.date.phase.replace('_', ' ')})
             </span>
             {nextFixture && (
-              <span className="font-mono text-[11px] text-slate-400">
+              <span className="rounded-lg border border-sky-400/40 bg-blue-950/90 px-2.5 py-0.5 font-mono text-[11px] font-bold text-sky-300">
                 {DIVISION_REGISTRY[nextFixture.division].displayName}
               </span>
             )}
@@ -92,137 +99,188 @@ export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
             <>
               <div className="my-4 flex items-center justify-around gap-3">
                 <div className="flex flex-col items-center text-center">
-                  <TeamCrest orgId={org.id} shortCode={org.shortCode} size={56} />
-                  <div className="mt-1.5 text-xs font-black text-white">{org.name}</div>
-                  <div className="text-[10px] text-cyan-400">Tier {org.tier}</div>
+                  <TeamCrest orgId={org.id} shortCode={org.shortCode} size={62} />
+                  <div className="mt-1.5 text-sm font-black text-white">{org.name}</div>
+                  <span className="-skew-x-6 rounded bg-sky-400/20 px-2 py-0.5 text-[10px] font-black text-sky-300">
+                    TIER {org.tier}
+                  </span>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-1.5 font-mono text-sm font-black text-slate-400">
+                <div className="-skew-x-12 rounded-xl border-2 border-yellow-300 bg-gradient-to-b from-rose-500 to-red-700 px-4 py-2 font-black text-lg text-yellow-200 shadow-lg">
                   VS
                 </div>
                 <div className="flex flex-col items-center text-center">
-                  <TeamCrest orgId={nextOpponent.id} shortCode={nextOpponent.shortCode} size={56} />
-                  <div className="mt-1.5 text-xs font-black text-white">{nextOpponent.name}</div>
-                  <div className="text-[10px] text-rose-400">Tier {nextOpponent.tier}</div>
+                  <TeamCrest orgId={nextOpponent.id} shortCode={nextOpponent.shortCode} size={62} />
+                  <div className="mt-1.5 text-sm font-black text-white">{nextOpponent.name}</div>
+                  <span className="-skew-x-6 rounded bg-rose-500/25 px-2 py-0.5 text-[10px] font-black text-rose-300">
+                    TIER {nextOpponent.tier}
+                  </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onPlayFixture(nextFixture.division, nextOpponent.id)}
-                className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 py-2.5 text-xs font-black text-slate-950 shadow-lg shadow-cyan-500/15 hover:brightness-110"
-              >
-                ▶ MASUK LIVE MATCHDAY ARENA
-              </button>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onPlayFixture(nextFixture.division, nextOpponent.id)}
+                  className="bs-btn-gold w-full rounded-xl py-3 text-sm font-black tracking-wide uppercase disabled:opacity-45"
+                >
+                  ▶ PLAY LIVE MATCHDAY!
+                </button>
+                {weekFixtures.length > 1 && (
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {weekFixtures.slice(1).map((fx) => {
+                      const oppId = fx.homeOrgId === org.id ? fx.awayOrgId : fx.homeOrgId;
+                      const opp = state.organizations[oppId];
+                      return (
+                        <button
+                          key={fx.fixtureId}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onPlayFixture(fx.division, oppId)}
+                          className="rounded-lg border border-sky-400/40 bg-blue-950/90 px-2.5 py-1 text-[10px] font-bold text-sky-200 hover:border-yellow-300"
+                        >
+                          Also: {fx.division.toUpperCase()} vs {opp?.shortCode ?? 'OPP'} →
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </>
           ) : (
-            <div className="my-6 text-center text-xs text-slate-400">
-              Tidak ada laga resmi terjadwal pekan ini. Gunakan waktu ini untuk latihan, bursa
-              transfer, atau tekan <strong>Continue</strong>.
+            <div className="my-6 rounded-xl border border-blue-400/30 bg-blue-950/60 p-4 text-center text-xs text-blue-100">
+              Tidak ada laga resmi pekan ini. Latih roster di Training Ground atau klik{' '}
+              <strong className="text-yellow-300">NEXT WEEK ▶</strong>!
             </div>
           )}
         </section>
 
-        {/* Club KPI Summary */}
+        {/* Club Arcade KPI Tiles */}
         <section className="grid grid-cols-2 gap-3 lg:col-span-5">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-[10px] font-bold text-slate-400 uppercase">Kas Organisasi</div>
-            <div className="mt-1 font-mono text-lg font-black text-emerald-400">
+          <div className="bs-panel rounded-2xl p-4">
+            <div className="text-[10px] font-black tracking-wider text-sky-300 uppercase">
+              💰 Club Cash
+            </div>
+            <div
+              className={`mt-1 font-mono text-lg font-black ${
+                org.budget < 0 ? 'text-rose-400' : 'text-emerald-300'
+              }`}
+            >
               ${org.budget.toLocaleString('en-US')}
             </div>
             <div
-              className={`mt-1 font-mono text-[11px] ${
-                weeklyNet >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              className={`mt-1 font-mono text-[11px] font-bold ${
+                weeklyNet >= 0 ? 'text-emerald-300' : 'text-rose-400'
               }`}
             >
               {weeklyNet >= 0 ? '+' : ''}${weeklyNet.toLocaleString('en-US')}/mg
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-[10px] font-bold text-slate-400 uppercase">CEO Confidence</div>
+          <div className="bs-panel rounded-2xl p-4">
+            <div className="text-[10px] font-black tracking-wider text-pink-300 uppercase">
+              ♥ CEO Trust
+            </div>
             <div
               className={`mt-1 font-mono text-lg font-black ${
-                state.board.ceoTrust <= 35 ? 'text-rose-400' : 'text-cyan-400'
+                state.board.ceoTrust <= 35 ? 'text-rose-400' : 'text-yellow-300'
               }`}
             >
               {state.board.ceoTrust}%
             </div>
-            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
+            <div className="mt-2 h-2 overflow-hidden rounded-full border border-slate-950 bg-slate-950">
               <div
-                className={`h-full ${state.board.ceoTrust <= 35 ? 'bg-rose-500' : 'bg-cyan-400'}`}
+                className={`h-full ${
+                  state.board.ceoTrust <= 35
+                    ? 'bg-gradient-to-r from-rose-500 to-orange-500'
+                    : 'bg-gradient-to-r from-sky-400 to-yellow-300'
+                }`}
                 style={{ width: `${state.board.ceoTrust}%` }}
               />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-[10px] font-bold text-slate-400 uppercase">Brand Reputation</div>
-            <div className="mt-1 font-mono text-lg font-black text-amber-300">
-              {org.brandReputation}
-              <span className="text-xs font-normal text-slate-500">/100</span>
+          <div className="bs-panel rounded-2xl p-4">
+            <div className="text-[10px] font-black tracking-wider text-yellow-300 uppercase">
+              ★ Brand Fame
             </div>
-            <div className="mt-1 text-[10px] text-slate-400">
+            <div className="mt-1 font-mono text-lg font-black text-white">
+              {org.brandReputation}
+              <span className="text-xs font-normal text-blue-300">/100</span>
+            </div>
+            <div className="mt-1 text-[10px] font-bold text-blue-200">
               {org.sponsors.length} Sponsor Aktif
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-[10px] font-bold text-slate-400 uppercase">Trophy Cabinet</div>
-            <div className="mt-1 font-mono text-lg font-black text-white">
-              🏆 {state.careerHistory.trophies.length}
+          <div className="bs-panel rounded-2xl p-4">
+            <div className="text-[10px] font-black tracking-wider text-amber-300 uppercase">
+              🏆 Trophies
             </div>
-            <div className="mt-1 font-mono text-[10px] text-slate-400">
-              {state.careerHistory.totalWins}M - {state.careerHistory.totalLosses}K
+            <div className="mt-1 font-mono text-lg font-black text-yellow-300">
+              {state.careerHistory.trophies.length}
+            </div>
+            <div className="mt-1 font-mono text-[10px] font-bold text-blue-200">
+              {state.careerHistory.totalWins}W - {state.careerHistory.totalLosses}L
             </div>
           </div>
         </section>
       </div>
 
-      {/* Row 2: Key Players Spotlight (Click to Inspect FM Profile) */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-        <div className="mb-3 flex items-center justify-between">
+      {/* Row 2: Superstar Roster Spotlight */}
+      <section className="bs-panel rounded-2xl p-5">
+        <div className="mb-3.5 flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-black text-white uppercase tracking-wider">
-              Key Players Spotlight
+            <h2 className="text-sm font-black tracking-wider text-yellow-300 uppercase">
+              ★ Superstar Roster Spotlight
             </h2>
-            <p className="text-xs text-slate-400">
-              Klik kartu pemain untuk membuka profil atribut lengkap & radar FM.
+            <p className="text-xs text-blue-200/80">
+              Klik kartu superstar untuk membuka profil lengkap, grade S–D & radar atribut.
             </p>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {topPlayers.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onSelectPlayer(p)}
-              className="group flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-left transition hover:border-cyan-400"
-            >
-              <PlayerAvatar player={p} size={50} showOvrBadge />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-bold text-white group-hover:text-cyan-300">
-                  {p.name}
+          {topPlayers.map((p) => {
+            const ovr = getPlayerAverageStat(p);
+            const rar = getPlayerRarity(ovr, p.potential);
+            const gr = getStatGrade(ovr);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSelectPlayer(p)}
+                className={`group flex items-center gap-3 rounded-2xl border-2 bg-blue-950/85 p-3 text-left transition hover:-translate-y-0.5 ${rar.cardBorderClass}`}
+              >
+                <PlayerAvatar player={p} size={54} showOvrBadge showRarity />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-black text-white group-hover:text-yellow-300">
+                    {p.name}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px] font-bold text-sky-300 uppercase">
+                    <span>{p.role}</span>
+                    <span className={`rounded border px-1 font-mono text-[9px] font-black ${gr.pillClass}`}>
+                      {gr.grade}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-mono text-[10px] text-blue-200">
+                    ⚡{p.stamina}% · ★{p.morale}%
+                  </div>
                 </div>
-                <div className="text-[10px] text-cyan-400 uppercase">
-                  {p.division} · {p.role}
-                </div>
-                <div className="mt-1 font-mono text-[10px] text-slate-400">
-                  STA {p.stamina}% · MOR {p.morale}%
-                </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      {/* Row 3: Fokus Latihan Manual Mingguan */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      {/* Row 3: Arcade Training Ground */}
+      <section className="bs-panel rounded-2xl p-5">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-black text-white uppercase tracking-wider">
-              Training Ground · Fokus Mingguan
+            <h2 className="text-sm font-black tracking-wider text-sky-300 uppercase">
+              🏋️ Training Ground · Weekly Drill
             </h2>
-            <p className="text-xs text-slate-400">
-              1 sesi manual per divisi per minggu (melengkapi jadwal otomatis Asisten Manajer).
+            <p className="text-xs text-blue-200/80">
+              1 sesi latihan manual per divisi tiap minggu (melengkapi jadwal Asisten Manajer).
             </p>
           </div>
           <div className="flex gap-1.5">
@@ -231,10 +289,10 @@ export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
                 key={d}
                 type="button"
                 onClick={() => setTrainingDiv(d)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold uppercase ${
+                className={`-skew-x-6 rounded-lg px-3 py-1 text-[11px] font-black uppercase ${
                   activeTrainingDiv === d
-                    ? 'bg-cyan-500 text-slate-950'
-                    : 'bg-slate-800 text-slate-300'
+                    ? 'bs-btn-gold'
+                    : 'border border-blue-400/35 bg-blue-950 text-blue-200'
                 }`}
               >
                 {d.replace('_', ' ')}
@@ -242,23 +300,26 @@ export const InboxOverviewView: React.FC<InboxOverviewViewProps> = ({
             ))}
           </div>
         </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TRAINING_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               disabled={busy || manualTrainingDone}
               onClick={() => onManualTraining(activeTrainingDiv, opt.id)}
-              className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-left transition hover:border-cyan-400 disabled:opacity-45"
+              className={`rounded-2xl border-2 bg-gradient-to-b p-3.5 text-left shadow-[0_4px_0_rgba(5,12,34,0.65)] transition hover:-translate-y-0.5 disabled:opacity-45 ${opt.accent}`}
             >
-              <div className="text-xs font-bold text-white">{opt.label}</div>
-              <div className="mt-1 text-[10px] text-slate-400">{opt.desc}</div>
+              <div className="flex items-center gap-2 text-sm font-black text-white">
+                <span>{opt.icon}</span>
+                <span>{opt.label}</span>
+              </div>
+              <div className="mt-1 text-[11px] font-semibold text-blue-100/85">{opt.desc}</div>
             </button>
           ))}
         </div>
         {manualTrainingDone && (
-          <p className="mt-2 text-[11px] font-semibold text-emerald-400">
-            ✓ Sesi latihan manual {activeTrainingDiv.toUpperCase()} pekan ini sudah selesai.
+          <p className="mt-2.5 text-xs font-bold text-emerald-300">
+            ✓ Sesi drill {activeTrainingDiv.toUpperCase()} pekan ini sudah tuntas!
           </p>
         )}
       </section>

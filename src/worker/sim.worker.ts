@@ -302,7 +302,8 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
         cmd.payload.awayOrgId,
         cmd.payload.homeTactic,
         smartAwayTactic,
-        cmd.payload.draft
+        cmd.payload.draft,
+        state.prng
       );
       return activeMatch;
     }
@@ -333,7 +334,10 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
         .map((id) => stateDraft.players[id])
         .filter((p) => Boolean(p) && !p.isRetired);
 
-      const rng = new SeededRng(stateDraft.prng);
+      if (!matchDraft.matchPrng) {
+        matchDraft.matchPrng = structuredClone(stateDraft.prng);
+      }
+      const rng = new SeededRng(matchDraft.matchPrng);
       const phaseResult = advanceMatchPhase(
         matchDraft,
         homeRoster,
@@ -389,6 +393,9 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
           );
         }
 
+        if (matchDraft.matchPrng) {
+          stateDraft.prng = structuredClone(matchDraft.matchPrng);
+        }
         stateDraft.mia.playerProfile.preferredStyleByDiv[divId] = matchDraft.activeTactics.home;
         evaluateMiaBriefing(stateDraft);
 

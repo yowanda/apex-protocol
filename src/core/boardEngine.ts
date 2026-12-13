@@ -54,7 +54,9 @@ function generateRecoveryJobOffers(
   formerOrgId: OrgId,
   rng: SeededRng
 ): ManagerJobOffer[] {
-  const candidates = Object.values(state.organizations).filter((o) => o.id !== formerOrgId);
+  const allOthers = Object.values(state.organizations).filter((o) => o.id !== formerOrgId);
+  const solvent = allOthers.filter((o) => o.budget >= 10000);
+  const candidates = solvent.length > 0 ? solvent : allOthers;
   const pool = [...candidates].sort(() => rng.next() - 0.5).slice(0, 3);
 
   return pool.map((org) => ({
@@ -79,8 +81,9 @@ export function acceptManagerJobOffer(state: WorldState, offerId: string): boole
   const absWeek = getAbsoluteWeek(state.date);
   state.controlledOrgId = offer.orgId;
   const targetOrg = state.organizations[offer.orgId];
-  if (targetOrg && targetOrg.budget < 20000) {
-    targetOrg.budget = 20000;
+  if (targetOrg && targetOrg.budget < 0) {
+    // Restrukturisasi utang minimal agar klub baru tidak langsung bangkrut di minggu 1
+    targetOrg.budget = 5000;
   }
   state.board.isUnemployed = false;
   state.board.ceoTrust = 65;

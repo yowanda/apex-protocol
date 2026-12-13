@@ -158,21 +158,24 @@ export class SimWorkerBridge {
         'IMPORT_SAVE',
         'LIST_SAVES',
         'DELETE_SAVE',
-        'GET_STATE',
       ];
       if (
         this.needsRehydrate &&
         this.lastKnownSaveId &&
         !skipRehydrateTypes.includes(command.type)
       ) {
-        this.needsRehydrate = false;
         try {
           await this.dispatchDirect({
             type: 'LOAD_SAVE',
             payload: { saveId: this.lastKnownSaveId },
           });
-        } catch {
-          // If rehydrate fails, let the actual command report cleanly
+          this.needsRehydrate = false;
+        } catch (err) {
+          throw new Error(
+            `Gagal memulihkan sesi save setelah Worker restart: ${
+              err instanceof Error ? err.message : 'unknown error'
+            }`
+          );
         }
       }
 

@@ -2,6 +2,7 @@ import React from 'react';
 import { clamp } from '../../divisions/helpers';
 import { GameMode } from '../../types/core';
 import { HydratedEventInstance } from '../../types/event';
+import { MiaAvatar } from './MiaAvatar';
 
 interface RandomEventModalProps {
   event: HydratedEventInstance;
@@ -52,7 +53,7 @@ export const RandomEventModal: React.FC<RandomEventModalProps> = ({
 }) => {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-4">
-      <div className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="bs-panel-gold bs-speedlines animate-pop-bounce flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-3xl">
         <div className="overflow-y-auto p-5 sm:p-6">
           <div className="mb-3 flex items-center justify-between">
             <span
@@ -65,7 +66,10 @@ export const RandomEventModal: React.FC<RandomEventModalProps> = ({
             </span>
           </div>
 
-          <h2 className="text-xl font-bold text-white">{event.title}</h2>
+          <div className="flex items-center gap-3">
+            <MiaAvatar mood={event.category === 'FRICTION' || event.category === 'HEALTH_BURNOUT' ? 'WARNING' : 'CONFIDENT'} size={50} />
+            <h2 className="text-xl font-black italic tracking-tight text-yellow-300 drop-shadow">{event.title}</h2>
+          </div>
           <p className="mt-3 rounded-lg border border-slate-800 bg-slate-950/80 p-4 text-sm leading-relaxed text-slate-200">
             {event.resolvedText}
           </p>
@@ -77,7 +81,7 @@ export const RandomEventModal: React.FC<RandomEventModalProps> = ({
                 type="button"
                 disabled={busy}
                 onClick={() => onResolve(choice.id)}
-                className="group flex flex-col rounded-xl border border-slate-700 bg-slate-800/70 p-3.5 text-left transition hover:border-cyan-400 hover:bg-slate-800 disabled:opacity-50"
+                className="group flex flex-col rounded-2xl border-2 border-blue-400/50 bg-blue-950/85 p-3.5 text-left shadow-[0_4px_0_rgba(5,12,34,0.7)] transition hover:-translate-y-0.5 hover:border-yellow-300 disabled:opacity-50"
               >
                 <span className="text-sm font-semibold text-white group-hover:text-cyan-300">
                   {choice.label}

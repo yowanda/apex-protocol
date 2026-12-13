@@ -306,9 +306,7 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
         commercialFocus: 0.5,
         discipline: 0.5,
         delegationTrust: 0.5,
-        preferredStyleByDiv: {
-          [options.startingDivision]: DIVISION_REGISTRY[options.startingDivision].tactics[0],
-        },
+        preferredStyleByDiv: {},
         burnoutIncidents: 0,
         recentWinRateByDiv: {},
       },

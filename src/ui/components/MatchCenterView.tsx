@@ -108,6 +108,18 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
 
   const pendingMomRef = useRef(0);
   pendingMomRef.current = pendingMomentumShift;
+  const microCounterRef = useRef(0);
+  const [isDocVisible, setIsDocVisible] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? !document.hidden : true
+  );
+
+  useEffect(() => {
+    const onVisChange = () => setIsDocVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, []);
+
+  const effectivelyVisible = isVisible && isDocVisible;
 
   const activeDivId = session?.divisionId ?? selectedDiv;
   const homeRoster = useMemo(
@@ -130,6 +142,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
   // Reset live match HUD when a new match starts
   useEffect(() => {
     if (session && session.currentPhaseIndex === 0 && !session.isFinished) {
+      microCounterRef.current = 0;
       setClockProgress(0);
       setIsPlaying(true);
       setZones(createInitialZones(session.divisionId));
@@ -154,9 +167,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
 
   // 1.5 - 3 minute calibrated match clock + fair stat-based zone skirmishes
   useEffect(() => {
-    if (!session || session.isFinished || !isPlaying || !isVisible || activePlayEvent || busy) return;
-
-    let microCounter = 0;
+    if (!session || session.isFinished || !isPlaying || !effectivelyVisible || activePlayEvent || busy) return;
     const awayCode = state.organizations[session.awayOrgId]?.shortCode ?? 'OPP';
 
     const timer = window.setInterval(() => {
@@ -164,9 +175,10 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
       setClockProgress((prev) => Math.min(100, prev + step));
       setShoutCooldown((cd) => Math.max(0, cd - 1));
 
-      microCounter += 1;
+      microCounterRef.current += 1;
+      const currentTick = microCounterRef.current;
       const microInterval = speed === 1 ? 14 : speed === 2 ? 10 : 6;
-      if (microCounter % microInterval === 0) {
+      if (currentTick % microInterval === 0) {
         const currentMom = session.momentum + pendingMomRef.current;
         const micro = generateMicroCommentary(
           session.divisionId,
@@ -177,7 +189,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
           mentality,
           session.draft,
           session.currentPhaseIndex,
-          `${session.matchId}:m:${microCounter}`
+          `${session.matchId}:m:${currentTick}`
         );
         setActiveZoneIdx(micro.zoneIndex);
         setZones((prev) =>
@@ -200,7 +212,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
     }, 500);
 
     return () => window.clearInterval(timer);
-  }, [session, isPlaying, isVisible, activePlayEvent, speed, busy, homeRoster, awayRoster, state.organizations, mentality]);
+  }, [session, isPlaying, effectivelyVisible, activePlayEvent, speed, busy, homeRoster, awayRoster, state.organizations, mentality]);
 
   // Trigger 5 Live Play Events across the match
   useEffect(() => {
@@ -308,6 +320,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
         homeMomentumShift: nextPendingMom,
         homeZoneBonus,
         homeMentality: mentality,
+        homeInstruction: instruction,
       });
       setPendingMomentumShift(0);
     } else {
@@ -538,7 +551,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
               type="button"
               disabled={busy || !activeAwayId}
               onClick={() => setShowDraftBoard(true)}
-              className="rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-7 py-3 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/20 hover:brightness-110 disabled:opacity-50"
+              className="bs-btn-gold -skew-x-6 rounded-xl px-7 py-3 text-sm font-black italic uppercase disabled:opacity-50"
             >
               MASUK BAN & PICK DRAFT →
             </button>
@@ -727,7 +740,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
         zones={zones}
         activeZoneIndex={activeZoneIdx}
         momentum={combinedMomentum}
-        isPlaying={isVisible && isPlaying && !session.isFinished && !activePlayEvent}
+        isPlaying={effectivelyVisible && isPlaying && !session.isFinished && !activePlayEvent}
         progressRatio={clockProgress / 100}
         speed={speed}
         highlightPulse={highlightPulse}
@@ -885,27 +898,47 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
       </div>
 
       {/* Finish Banner */}
-      {session.isFinished && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4">
-          <div>
-            <div className="text-base font-black text-emerald-300">
-              {(outcome?.winnerOrgId ?? (session.homeScore >= session.awayScore ? session.homeOrgId : session.awayOrgId)) === org.id ? '🏆 VICTORY!' : 'DEFEAT'} ({session.homeScore} –{' '}
-              {session.awayScore})
+      {session.isFinished && (() => {
+        const isDraw = !outcome && session.homeScore === session.awayScore;
+        const didWin = outcome
+          ? outcome.winnerOrgId === org.id
+          : session.homeScore > session.awayScore;
+        const isExhibition = session.logs.some((l) => l.includes('[EXHIBITION]'));
+
+        const bannerStyle = isDraw
+          ? 'border-amber-500/40 bg-amber-950/30'
+          : didWin
+            ? 'border-emerald-500/40 bg-emerald-950/30'
+            : 'border-rose-500/40 bg-rose-950/30';
+        const titleColor = isDraw
+          ? 'text-amber-300'
+          : didWin
+            ? 'text-emerald-300'
+            : 'text-rose-300';
+        const titleLabel = isDraw ? '⚖ DRAW' : didWin ? '🏆 VICTORY!' : 'DEFEAT';
+
+        return (
+          <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 ${bannerStyle}`}>
+            <div>
+              <div className={`text-base font-black ${titleColor}`}>
+                {titleLabel} ({session.homeScore} – {session.awayScore})
+              </div>
+              <div className="text-xs text-slate-300">
+                {isExhibition
+                  ? 'Laga Exhibition selesai (tidak mengubah klasemen liga atau XP resmi).'
+                  : `Hasil resmi tercatat ke Klasemen Liga + XP Potensi roster bertambah (Stamina -${outcome?.staminaCost ?? 11}).`}
+              </div>
             </div>
-            <div className="text-xs text-slate-300">
-              Hasil resmi tercatat ke Klasemen Liga + XP Potensi roster bertambah (Stamina -
-              {outcome?.staminaCost ?? 11}).
-            </div>
+            <button
+              type="button"
+              onClick={onResetMatch}
+              className="rounded-xl bg-cyan-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+            >
+              Selesai & Kembali ke Dashboard
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onResetMatch}
-            className="rounded-xl bg-cyan-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
-          >
-            Selesai & Kembali ke Dashboard
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {session.latestMiaHint && (
         <div className="rounded-lg border border-cyan-500/40 bg-cyan-950/35 px-3.5 py-2.5 text-xs text-cyan-200">
@@ -927,11 +960,11 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
       {/* INTERACTIVE FAIR LIVE PLAY EVENT MODAL */}
       {activePlayEvent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border-2 border-cyan-500/70 bg-slate-900 p-5 shadow-[0_0_45px_rgba(34,211,238,0.22)] sm:p-6">
+          <div className="bs-panel-gold bs-speedlines animate-pop-bounce max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2 rounded-full bg-rose-500/20 px-3 py-1 text-[11px] font-black tracking-wider text-rose-300 uppercase">
                 <span className="h-2 w-2 animate-ping rounded-full bg-rose-400" />
-                LIVE PLAY {activePlayEvent.eventIndex + 1}/5 · {activePlayEvent.clockLabel}
+                ⚡ SUPER PLAY {activePlayEvent.eventIndex + 1}/5 · {activePlayEvent.clockLabel}
               </span>
               <span className="font-mono text-xs text-amber-300">
                 Zona: {zones[activePlayEvent.zoneIndex]?.label} ({zones[activePlayEvent.zoneIndex]?.control}%)

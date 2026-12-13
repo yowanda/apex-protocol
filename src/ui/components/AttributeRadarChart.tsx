@@ -37,7 +37,8 @@ export const AttributeRadarChart: React.FC<AttributeRadarChartProps> = ({
     }).join(' ');
 
   const statPolygon = AXES.map((axis, i) => {
-    const pt = pointAt(i, Math.max(0.1, stats[axis.key] / 100));
+    const val = Math.max(10, Math.min(100, stats[axis.key]));
+    const pt = pointAt(i, val / 100);
     return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
   }).join(' ');
 
@@ -47,9 +48,9 @@ export const AttributeRadarChart: React.FC<AttributeRadarChartProps> = ({
         <polygon
           key={ring}
           points={polygonPoints(ring)}
-          fill="none"
-          stroke="#1e293b"
-          strokeWidth="1.2"
+          fill={ring === 1 ? 'rgba(15, 23, 42, 0.55)' : 'none'}
+          stroke="rgba(96, 165, 250, 0.35)"
+          strokeWidth="1.3"
         />
       ))}
 
@@ -58,16 +59,16 @@ export const AttributeRadarChart: React.FC<AttributeRadarChartProps> = ({
         const labelPt = pointAt(i, 1.24);
         return (
           <g key={axis.key}>
-            <line x1={cx} y1={cy} x2={edge.x} y2={edge.y} stroke="#1e293b" strokeWidth="1" />
+            <line x1={cx} y1={cy} x2={edge.x} y2={edge.y} stroke="rgba(96, 165, 250, 0.3)" strokeWidth="1" />
             <text
               x={labelPt.x}
               y={labelPt.y}
               textAnchor="middle"
               dominantBaseline="middle"
-              fill="#94a3b8"
-              fontSize="10"
-              fontWeight="700"
-              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+              fill="#fde047"
+              fontSize="11"
+              fontWeight="900"
+              fontFamily="system-ui, sans-serif"
             >
               {axis.label}
             </text>
@@ -77,14 +78,15 @@ export const AttributeRadarChart: React.FC<AttributeRadarChartProps> = ({
 
       <polygon
         points={statPolygon}
-        fill="rgba(34, 211, 238, 0.28)"
-        stroke="#22d3ee"
-        strokeWidth="2.2"
+        fill="rgba(250, 204, 21, 0.32)"
+        stroke="#facc15"
+        strokeWidth="2.6"
       />
 
       {AXES.map((axis, i) => {
-        const pt = pointAt(i, Math.max(0.1, stats[axis.key] / 100));
-        return <circle key={axis.key} cx={pt.x} cy={pt.y} r="3.2" fill="#34d399" />;
+        const val = Math.max(10, Math.min(100, stats[axis.key]));
+        const pt = pointAt(i, val / 100);
+        return <circle key={axis.key} cx={pt.x} cy={pt.y} r="3.8" fill="#38bdf8" stroke="#0f172a" strokeWidth="1.2" />;
       })}
     </svg>
   );

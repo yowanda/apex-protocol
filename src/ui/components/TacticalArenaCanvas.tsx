@@ -45,7 +45,7 @@ interface ZoneRect {
 }
 
 function getZoneRects(W: number, H: number): ZoneRect[] {
-  const pad = 16;
+  const pad = 14;
   const gap = 12;
   const zw = (W - pad * 2 - gap * 2) / 3;
   const zh = H - pad * 2;
@@ -125,107 +125,106 @@ export const TacticalArenaCanvas: React.FC<TacticalArenaCanvasProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const W = canvas.width;
-      const H = canvas.height;
+      const W = 580;
+      const H = 290;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const rects = getZoneRects(W, H);
 
-      // Deep FM27 tactical board background
-      ctx.fillStyle = '#030a16';
+      // Vibrant Baseball Superstars Stadium Turf / Cyber-Field Background
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+      bgGrad.addColorStop(0, '#0d3b66');
+      bgGrad.addColorStop(0.5, '#0b5351');
+      bgGrad.addColorStop(1, '#0c2d57');
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle tactical grid
-      ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < W; gx += 28) {
+      // Mowed stadium turf diagonal stripes
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+      for (let sx = -H; sx < W + H; sx += 36) {
         ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, H);
-        ctx.stroke();
-      }
-      for (let gy = 0; gy < H; gy += 28) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(W, gy);
-        ctx.stroke();
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx + 18, 0);
+        ctx.lineTo(sx + 18 - H * 0.35, H);
+        ctx.lineTo(sx - H * 0.35, H);
+        ctx.closePath();
+        ctx.fill();
       }
 
       if (isPlaying) {
         tick += speed;
       }
 
-      // Draw 3 Tactical Control Zones (Mode Zone)
+      // Draw 3 Arcade Tactical Control Zones
       rects.forEach((zr, idx) => {
         const zState = zones[idx] ?? { id: `z${idx}`, label: `Zone ${idx + 1}`, control: 50 };
-        const ctrl = zState.control; // 0..100
+        const ctrl = zState.control;
         const isHot = activeZoneIndex === idx;
 
-        // Zone territory fill split (Away top, Home bottom)
         const homeHeight = (ctrl / 100) * zr.h;
         const awayHeight = zr.h - homeHeight;
 
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.14)';
+        // Away (Coral Red) vs Home (Electric Sky Blue) turf fill
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.24)';
         ctx.fillRect(zr.x, zr.y, zr.w, awayHeight);
 
-        ctx.fillStyle = 'rgba(6, 182, 212, 0.16)';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.26)';
         ctx.fillRect(zr.x, zr.y + awayHeight, zr.w, homeHeight);
 
-        // Frontline divider inside the zone
+        // Bright chalk frontline divider
         const frontY = zr.y + awayHeight;
-        ctx.strokeStyle =
-          ctrl >= 56
-            ? 'rgba(34, 211, 238, 0.85)'
-            : ctrl <= 44
-              ? 'rgba(244, 63, 94, 0.85)'
-              : 'rgba(148, 163, 184, 0.55)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([7, 4]);
         ctx.beginPath();
         ctx.moveTo(zr.x + 6, frontY);
         ctx.lineTo(zr.x + zr.w - 6, frontY);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Zone frame border
-        ctx.strokeStyle = isHot
-          ? '#fbbf24'
-          : ctrl >= 58
-            ? 'rgba(34, 211, 238, 0.65)'
-            : ctrl <= 42
-              ? 'rgba(244, 63, 94, 0.65)'
-              : 'rgba(51, 65, 85, 0.9)';
-        ctx.lineWidth = isHot ? 2.6 : 1.5;
+        // Chunky Comic Zone Border
+        ctx.strokeStyle = isHot ? '#facc15' : '#ffffff';
+        ctx.globalAlpha = isHot ? 1 : 0.45;
+        ctx.lineWidth = isHot ? 3.2 : 1.8;
         ctx.strokeRect(zr.x, zr.y, zr.w, zr.h);
+        ctx.globalAlpha = 1;
 
-        // Battle Royale shrinking ring cue on Center Zone
         if (divisionId === 'battle_royale' && idx === 2) {
           const r = Math.max(22, 64 - progressRatio * 38);
-          ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(zr.cx, zr.cy, r, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        // Zone Header Pill
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
-        ctx.fillRect(zr.x + 8, zr.y + 8, zr.w - 16, 34);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = 'bold 10px monospace';
+        // Skewed Arcade Zone Banner Pill
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(zr.x + 8, zr.y + 8, zr.w - 16, 36);
+        ctx.strokeStyle = isHot ? '#facc15' : '#38bdf8';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(zr.x + 8, zr.y + 8, zr.w - 16, 36);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 10px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(zState.label.toUpperCase(), zr.cx, zr.y + 22);
 
         const statusText =
-          ctrl >= 58 ? `HOME ${ctrl}%` : ctrl <= 42 ? `AWAY ${100 - ctrl}%` : `CONTESTED ${ctrl}%`;
-        ctx.fillStyle = ctrl >= 58 ? '#22d3ee' : ctrl <= 42 ? '#fb7185' : '#fbbf24';
-        ctx.font = 'bold 9px monospace';
-        ctx.fillText(statusText, zr.cx, zr.y + 36);
+          ctrl >= 58 ? `HOME ${ctrl}%` : ctrl <= 42 ? `AWAY ${100 - ctrl}%` : `CLASH ${ctrl}%`;
+        ctx.fillStyle = ctrl >= 58 ? '#38bdf8' : ctrl <= 42 ? '#fb7185' : '#fde047';
+        ctx.font = '900 9.5px monospace';
+        ctx.fillText(statusText, zr.cx, zr.y + 37);
       });
 
-      // Update & Draw Agents inside their Tactical Zones
+      // Draw Chibi Arcade Agent Tokens
       for (let i = 0; i < agentsRef.current.length; i += 1) {
         const ag = agentsRef.current[i];
 
-        // Occasionally rotate an agent toward the contested active zone
         if (isPlaying && activeZoneIndex !== null && Math.random() < 0.006 * speed) {
           ag.zoneIdx = activeZoneIndex;
         } else if (isPlaying && Math.random() < 0.003 * speed) {
@@ -240,9 +239,12 @@ export const TacticalArenaCanvas: React.FC<TacticalArenaCanvasProps> = ({
           const dist = Math.hypot(ag.tx - ag.x, ag.ty - ag.y);
           if (dist < 6) {
             const sideBias = ag.team === 'HOME' ? 24 : -24;
-            ag.tx = Math.max(zr.x + 18, Math.min(zr.x + zr.w - 18, zr.cx + (Math.random() - 0.5) * (zr.w * 0.65)));
+            ag.tx = Math.max(
+              zr.x + 20,
+              Math.min(zr.x + zr.w - 20, zr.cx + (Math.random() - 0.5) * (zr.w * 0.65))
+            );
             ag.ty = Math.max(
-              zr.y + 52,
+              zr.y + 54,
               Math.min(zr.y + zr.h - 18, frontY + sideBias + (Math.random() - 0.5) * 28)
             );
           } else {
@@ -252,55 +254,66 @@ export const TacticalArenaCanvas: React.FC<TacticalArenaCanvasProps> = ({
           }
         }
 
-        const color = ag.team === 'HOME' ? homeTheme.primary : awayTheme.primary;
+        const fillCol = ag.team === 'HOME' ? homeTheme.primary : awayTheme.primary;
 
-        // Tactical presence ring
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.2;
+        // Ground shadow
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
         ctx.beginPath();
-        ctx.arc(ag.x, ag.y, 11.5, 0, Math.PI * 2);
+        ctx.ellipse(ag.x, ag.y + 7, 8, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer comic ring
+        ctx.fillStyle = fillCol;
+        ctx.beginPath();
+        ctx.arc(ag.x, ag.y, 8.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        // Inner glossy dot
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.arc(ag.x - 2.3, ag.y - 2.3, 2.3, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = 1;
 
-        // Agent dot
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(ag.x, ag.y, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.3;
-        ctx.stroke();
-
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'bold 8px monospace';
+        // Bold role nameplate
+        ctx.font = '900 8.5px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(ag.roleTag, ag.x, ag.y - 9);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2.8;
+        ctx.strokeText(ag.roleTag, ag.x, ag.y - 11);
+        ctx.fillStyle = ag.team === 'HOME' ? '#fef08a' : '#fecdd3';
+        ctx.fillText(ag.roleTag, ag.x, ag.y - 11);
       }
 
-      // Subtle clash tracer in contested zone
+      // Comic Clash Lightning Bolt
       if (isPlaying && Math.sin(tick * 0.14) > 0.55) {
         const focusIdx = activeZoneIndex ?? 1;
         const hAg = agentsRef.current.find((a) => a.team === 'HOME' && a.zoneIdx === focusIdx);
         const aAg = agentsRef.current.find((a) => a.team === 'AWAY' && a.zoneIdx === focusIdx);
         if (hAg && aAg) {
-          ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2.6;
           ctx.beginPath();
           ctx.moveTo(hAg.x, hAg.y);
+          ctx.lineTo((hAg.x + aAg.x) / 2 + 6, (hAg.y + aAg.y) / 2 - 4);
           ctx.lineTo(aAg.x, aAg.y);
           ctx.stroke();
         }
       }
 
-      // Event / Shout Pulse Shockwave on Active Zone
+      // Starburst Shockwave on Event / Shout
       if (pulseRef.current > 0.02) {
         const targetZr = rects[activeZoneIndex ?? 1] ?? rects[1];
-        ctx.strokeStyle = `rgba(34, 211, 238, ${pulseRef.current.toFixed(2)})`;
-        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${pulseRef.current.toFixed(2)})`;
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(targetZr.cx, targetZr.cy, (1 - pulseRef.current) * 68 + 14, 0, Math.PI * 2);
+        ctx.arc(targetZr.cx, targetZr.cy, (1 - pulseRef.current) * 72 + 16, 0, Math.PI * 2);
         ctx.stroke();
-        pulseRef.current *= 0.92;
+        pulseRef.current *= 0.91;
       }
 
       if (isPlaying || pulseRef.current > 0.02) {
@@ -325,46 +338,44 @@ export const TacticalArenaCanvas: React.FC<TacticalArenaCanvasProps> = ({
   ]);
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
-      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/95 px-3 py-1.5 font-mono text-[10px] text-slate-400">
-        <span className="flex items-center gap-1.5 font-bold text-cyan-400">
+    <div className="relative overflow-hidden rounded-2xl border-2 border-sky-400/55 bg-slate-950 shadow-[0_6px_0_rgba(5,12,34,0.7)]">
+      <div className="flex items-center justify-between border-b-2 border-blue-500/40 bg-gradient-to-r from-blue-950 via-indigo-900 to-blue-950 px-3.5 py-1.5 text-[11px] font-black tracking-wide uppercase">
+        <span className="flex items-center gap-2 text-yellow-300">
           <span
-            className={`h-2 w-2 rounded-full ${isPlaying ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'}`}
+            className={`h-2.5 w-2.5 rounded-full border border-slate-950 ${
+              isPlaying ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'
+            }`}
           />
-          TACTICAL ZONE MODE · {divisionId.toUpperCase()}
+          STADIUM ZONE ARENA · {divisionId.toUpperCase()}
         </span>
-        <span>{isPlaying ? `LIVE ${speed}x` : 'PAUSED'}</span>
+        <span className="-skew-x-6 rounded bg-sky-500 px-2 py-0.5 font-mono text-[10px] font-black text-slate-950">
+          {isPlaying ? `LIVE ${speed}x` : 'PAUSED'}
+        </span>
       </div>
 
       <div className="relative">
-        <canvas
-          ref={canvasRef}
-          width={580}
-          height={290}
-          className="block h-[250px] w-full object-cover sm:h-[290px]"
-        />
+        <canvas ref={canvasRef} width={580} height={290} className="block aspect-[2/1] w-full" />
 
-        {/* Animated Kill Feed */}
         {killFeed.length > 0 && (
           <div className="pointer-events-none absolute top-2.5 right-2.5 flex flex-col gap-1.5">
             {killFeed.slice(0, 3).map((kf) => (
               <div
                 key={kf.id}
-                className={`animate-kill-slide flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[10px] shadow-lg backdrop-blur-md ${
+                className={`animate-kill-slide flex -skew-x-6 items-center gap-1.5 rounded-lg border-2 px-2.5 py-1 font-mono text-[10px] font-black shadow-lg ${
                   kf.homeScored
-                    ? 'border-cyan-500/50 bg-slate-950/85 text-cyan-200'
-                    : 'border-rose-500/50 bg-slate-950/85 text-rose-200'
+                    ? 'border-sky-300 bg-blue-950/90 text-white'
+                    : 'border-rose-300 bg-rose-950/90 text-white'
                 }`}
               >
-                <span className="max-w-[78px] truncate font-bold">{kf.killer}</span>
+                <span className="max-w-[78px] truncate">{kf.killer}</span>
                 <span
                   className={`rounded px-1 text-[8px] font-black ${
-                    kf.homeScored ? 'bg-cyan-500 text-slate-950' : 'bg-rose-500 text-white'
+                    kf.homeScored ? 'bg-yellow-300 text-slate-950' : 'bg-rose-500 text-white'
                   }`}
                 >
                   {kf.badge}
                 </span>
-                <span className="max-w-[78px] truncate opacity-80">{kf.victim}</span>
+                <span className="max-w-[78px] truncate opacity-85">{kf.victim}</span>
               </div>
             ))}
           </div>

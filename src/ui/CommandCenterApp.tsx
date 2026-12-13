@@ -23,14 +23,15 @@ import { RandomEventModal } from './components/RandomEventModal';
 import { SaveManagerModal } from './components/SaveManagerModal';
 import { SeasonSummaryModal } from './components/SeasonSummaryModal';
 import { SquadView } from './components/SquadView';
+import { StadiumCampusHub } from './components/StadiumCampusHub';
 import { StaffDelegationView } from './components/StaffDelegationView';
 import { TeamCrest } from './components/TeamCrest';
 
-type ActiveTab = 'OVERVIEW' | 'SQUAD' | 'LEAGUE' | 'STAFF' | 'MARKET' | 'MATCH' | 'MIA_PROFILE';
+type ActiveTab = 'CAMPUS' | 'OVERVIEW' | 'SQUAD' | 'LEAGUE' | 'STAFF' | 'MARKET' | 'MATCH' | 'MIA_PROFILE';
 
 export const CommandCenterApp: React.FC = () => {
   const [world, setWorld] = useState<WorldState | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('OVERVIEW');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('CAMPUS');
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerEntity | null>(null);
   const [matchSession, setMatchSession] = useState<MatchSessionState | null>(null);
   const [matchOutcome, setMatchOutcome] = useState<MatchOutcomeSummary | null>(null);
@@ -42,6 +43,7 @@ export const CommandCenterApp: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmNewCareer, setConfirmNewCareer] = useState(false);
+  const [confirmUnemployedNew, setConfirmUnemployedNew] = useState(false);
   const userActedRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -57,7 +59,6 @@ export const CommandCenterApp: React.FC = () => {
     try {
       if (window.sessionStorage.getItem('apex_skip_autoload') === '1') {
         skipAutoload = true;
-        window.sessionStorage.removeItem('apex_skip_autoload');
       }
     } catch {
       // ignore
@@ -121,8 +122,9 @@ export const CommandCenterApp: React.FC = () => {
         customOrgCode: orgCode,
         customPlayerName: playerName,
       });
+      try { window.sessionStorage.removeItem('apex_skip_autoload'); } catch { /* ignore */ }
       setWorld(next);
-      setActiveTab('OVERVIEW');
+      setActiveTab('CAMPUS');
     });
 
   const handleContinueWeek = () =>
@@ -213,7 +215,7 @@ export const CommandCenterApp: React.FC = () => {
   const handleRetireToManager = (options: RetireToManagerOptions) =>
     runAction(async () => {
       setWorld(await simBridge.retireToManager(options));
-      setActiveTab('OVERVIEW');
+      setActiveTab('CAMPUS');
       setToastMsg('Selamat datang di Manager Career! Dunia dan memori MIA tetap berlanjut.');
     });
 
@@ -265,19 +267,19 @@ export const CommandCenterApp: React.FC = () => {
   if (!world) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6 text-slate-100">
-        <div className="w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-900/95 p-7 shadow-[0_0_60px_rgba(6,182,212,0.12)] backdrop-blur">
+        <div className="bs-panel-gold bs-speedlines animate-pop-bounce w-full max-w-lg rounded-3xl p-7">
           <div className="flex items-center justify-between gap-4 border-b border-slate-800 pb-5">
             <div className="flex items-center gap-3.5">
               <TeamCrest orgId="org_user" shortCode={orgCode || 'APX'} size={58} />
               <div>
-                <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-cyan-300 uppercase">
-                  FM27-Grade Esports Sim · v2.0
+                <span className="-skew-x-6 inline-block rounded bg-gradient-to-r from-yellow-300 to-amber-500 px-2.5 py-0.5 font-mono text-[10px] font-black text-slate-950 uppercase shadow">
+                  ESPORTS SUPERSTARS · v7.0
                 </span>
-                <h1 className="mt-1 text-2xl font-black tracking-tight text-white">
+                <h1 className="mt-1 bg-gradient-to-b from-white via-yellow-100 to-amber-300 bg-clip-text text-3xl font-black italic tracking-tight text-transparent drop-shadow">
                   APEX PROTOCOL
                 </h1>
-                <p className="text-xs text-slate-400">
-                  2D Live Arena · Procedural Portraits · Built-in MIA AI
+                <p className="text-xs font-semibold text-sky-200">
+                  Anime Arcade Sim · Ban & Pick Draft · Trainer MIA
                 </p>
               </div>
             </div>
@@ -287,6 +289,11 @@ export const CommandCenterApp: React.FC = () => {
           {errorMsg && (
             <div className="mt-4 rounded-xl border border-rose-500/50 bg-rose-950/50 px-3.5 py-2 text-xs text-rose-200">
               {errorMsg}
+            </div>
+          )}
+          {toastMsg && (
+            <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-950/40 px-3.5 py-2 text-xs text-amber-200">
+              {toastMsg}
             </div>
           )}
           <div className="mt-6 space-y-4">
@@ -389,9 +396,9 @@ export const CommandCenterApp: React.FC = () => {
               type="button"
               disabled={busy}
               onClick={handleNewGame}
-              className="w-full rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 py-3.5 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/20 hover:brightness-110 disabled:opacity-50"
+              className="bs-btn-gold w-full rounded-2xl py-3.5 text-base font-black italic tracking-wide uppercase disabled:opacity-50"
             >
-              MULAI KARIER BARU →
+              ⚡ PLAY BALL — START CAREER ▶
             </button>
 
             <button
@@ -408,8 +415,9 @@ export const CommandCenterApp: React.FC = () => {
           <SaveManagerModal
             activeSaveId={null}
             onLoaded={(loaded) => {
+              try { window.sessionStorage.removeItem('apex_skip_autoload'); } catch { /* ignore */ }
               setWorld(loaded);
-              setActiveTab('OVERVIEW');
+              setActiveTab('CAMPUS');
             }}
             onActiveDeleted={() => setWorld(null)}
             onClose={() => setShowSaveManager(false)}
@@ -434,19 +442,40 @@ export const CommandCenterApp: React.FC = () => {
               >
                 Save / Load
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  userActedRef.current = true;
-                  simBridge.abandonMatch().catch(() => {});
-                  setMatchSession(null);
-                  setMatchOutcome(null);
-                  setWorld(null);
-                }}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-              >
-                Karier Baru
-              </button>
+              {confirmUnemployedNew ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      userActedRef.current = true;
+                      setConfirmUnemployedNew(false);
+                      try { window.sessionStorage.setItem('apex_skip_autoload', '1'); } catch { /* ignore */ }
+                      simBridge.abandonMatch().catch(() => {});
+                      setMatchSession(null);
+                      setMatchOutcome(null);
+                      setWorld(null);
+                    }}
+                    className="rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-black text-slate-950"
+                  >
+                    Ya, Menu Awal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUnemployedNew(false)}
+                    className="rounded-lg bg-slate-800 px-2 py-1.5 text-xs text-slate-300"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnemployedNew(true)}
+                  className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                >
+                  Karier Baru
+                </button>
+              )}
             </div>
           </div>
           {errorMsg && (
@@ -497,8 +526,9 @@ export const CommandCenterApp: React.FC = () => {
           <SaveManagerModal
             activeSaveId={world.saveMeta.saveId}
             onLoaded={(loaded) => {
+              try { window.sessionStorage.removeItem('apex_skip_autoload'); } catch { /* ignore */ }
               setWorld(loaded);
-              setActiveTab('OVERVIEW');
+              setActiveTab('CAMPUS');
             }}
             onActiveDeleted={() => setWorld(null)}
             onClose={() => setShowSaveManager(false)}
@@ -514,25 +544,27 @@ export const CommandCenterApp: React.FC = () => {
 
   const navItems: { id: ActiveTab; icon: string; label: string; badge?: string }[] = isManager
     ? [
-        { id: 'OVERVIEW', icon: '⌂', label: 'Home & Inbox' },
-        { id: 'SQUAD', icon: '★', label: 'Squad & Portraits' },
-        { id: 'MATCH', icon: '▶', label: 'Live Matchday', badge: matchSession ? 'LIVE' : undefined },
-        { id: 'LEAGUE', icon: '🏆', label: 'Competitions' },
-        { id: 'MARKET', icon: '⇄', label: 'Transfers & Ops' },
-        { id: 'STAFF', icon: '⚙', label: 'Staff & Delegation' },
-        { id: 'MIA_PROFILE', icon: '◈', label: 'MIA & Trophy Room' },
+        { id: 'CAMPUS', icon: '🏟️', label: 'Stadium Hub' },
+        { id: 'OVERVIEW', icon: '🏠', label: 'Gaming House (GH)' },
+        { id: 'SQUAD', icon: '⭐', label: 'Superstar Dorms' },
+        { id: 'MATCH', icon: '⚡', label: 'Main Arena', badge: matchSession ? 'LIVE' : undefined },
+        { id: 'LEAGUE', icon: '🏆', label: 'League Colosseum' },
+        { id: 'MARKET', icon: '🏢', label: 'Transfer & Sponsor' },
+        { id: 'STAFF', icon: '⚙', label: 'Coach HQ & Staff' },
+        { id: 'MIA_PROFILE', icon: '🔬', label: 'MIA & Trophy Hall' },
       ]
     : [
-        { id: 'OVERVIEW', icon: '★', label: 'Player Hub' },
-        { id: 'MATCH', icon: '▶', label: 'Live Matchday', badge: matchSession ? 'LIVE' : undefined },
-        { id: 'LEAGUE', icon: '🏆', label: 'Competitions' },
-        { id: 'MIA_PROFILE', icon: '◈', label: 'MIA & Trophy Room' },
+        { id: 'CAMPUS', icon: '🏟️', label: 'Stadium Hub' },
+        { id: 'OVERVIEW', icon: '🏠', label: 'GH & My Player' },
+        { id: 'MATCH', icon: '⚡', label: 'Main Arena', badge: matchSession ? 'LIVE' : undefined },
+        { id: 'LEAGUE', icon: '🏆', label: 'League Colosseum' },
+        { id: 'MIA_PROFILE', icon: '🔬', label: 'MIA & Trophy Hall' },
       ];
 
   return (
     <div className="flex min-h-screen flex-col lg:flex-row">
       {/* FM27 Left Sidebar */}
-      <aside className="flex shrink-0 flex-col border-b border-slate-800/90 bg-slate-950/95 lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:border-r lg:border-b-0">
+      <aside className="flex shrink-0 flex-col border-b-2 border-blue-500/40 bg-gradient-to-b from-[#132a63] via-[#0c1d4a] to-[#081333] shadow-xl lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:border-r-2 lg:border-b-0">
         {/* Club Brand Block */}
         <div className="flex items-center gap-3 border-b border-slate-800/90 p-4">
           <TeamCrest orgId={org?.id} shortCode={org?.shortCode ?? 'APX'} size={46} />
@@ -562,8 +594,8 @@ export const CommandCenterApp: React.FC = () => {
                 onClick={() => setActiveTab(item.id)}
                 className={`flex shrink-0 items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold transition ${
                   active
-                    ? 'border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 shadow-sm'
-                    : 'border border-transparent text-slate-400 hover:bg-slate-900 hover:text-white'
+                    ? 'bs-btn-gold -skew-x-3'
+                    : 'border border-transparent text-blue-200 hover:bg-blue-900/60 hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2.5">
@@ -598,30 +630,34 @@ export const CommandCenterApp: React.FC = () => {
       {/* Right Main Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* FM27 Top Broadcast Header */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 bg-slate-900/90 px-5 py-3 backdrop-blur">
+        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b-2 border-blue-500/45 bg-gradient-to-r from-[#132a63]/95 via-[#18347a]/95 to-[#132a63]/95 px-5 py-3 shadow-lg backdrop-blur">
           <div className="flex flex-wrap items-center gap-4">
-            <div className="rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-1.5">
+            <div className="-skew-x-6 rounded-xl border-2 border-yellow-400/70 bg-slate-950/90 px-3.5 py-1.5 shadow">
               <div className="font-mono text-xs font-black text-white">
                 SEASON {world.date.season} · WEEK {world.date.week}
               </div>
-              <div className="text-[10px] font-bold tracking-wider text-cyan-400 uppercase">
+              <div className="text-[10px] font-black tracking-wider text-yellow-300 uppercase">
                 {world.date.phase.replace('_', ' ')}
               </div>
             </div>
 
             {org && isManager && (
-              <div className="hidden items-center gap-4 text-xs md:flex">
-                <div>
-                  <span className="text-slate-400">Kas: </span>
-                  <span className="font-mono font-bold text-emerald-400">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-slate-950/85 px-3 py-1">
+                  <span>💰</span>
+                  <span
+                    className={`font-mono font-black ${
+                      org.budget < 0 ? 'text-rose-400' : 'text-emerald-300'
+                    }`}
+                  >
                     ${org.budget.toLocaleString('en-US')}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-400">CEO Trust: </span>
+                <div className="flex items-center gap-1.5 rounded-full border border-pink-400/50 bg-slate-950/85 px-3 py-1">
+                  <span className="text-pink-400">♥</span>
                   <span
-                    className={`font-mono font-bold ${
-                      world.board.ceoTrust <= 35 ? 'text-rose-400' : 'text-cyan-400'
+                    className={`font-mono font-black ${
+                      world.board.ceoTrust <= 35 ? 'text-rose-400' : 'text-yellow-300'
                     }`}
                   >
                     {world.board.ceoTrust}%
@@ -631,7 +667,16 @@ export const CommandCenterApp: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTab !== 'CAMPUS' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('CAMPUS')}
+                className="bs-btn-cyan -skew-x-6 rounded-xl px-3 py-1.5 text-xs font-black uppercase"
+              >
+                🏟️ Stadium
+              </button>
+            )}
             <PwaInstallButton />
             {confirmNewCareer ? (
               <div className="flex items-center gap-1">
@@ -640,6 +685,7 @@ export const CommandCenterApp: React.FC = () => {
                   onClick={() => {
                     userActedRef.current = true;
                     setConfirmNewCareer(false);
+                    try { window.sessionStorage.setItem('apex_skip_autoload', '1'); } catch { /* ignore */ }
                     simBridge.abandonMatch().catch(() => {});
                     setMatchSession(null);
                     setMatchOutcome(null);
@@ -677,9 +723,9 @@ export const CommandCenterApp: React.FC = () => {
               type="button"
               disabled={busy || Boolean(world.pendingEvent)}
               onClick={handleContinueWeek}
-              className="rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 px-5 py-2 text-xs font-black tracking-wide text-slate-950 uppercase shadow-lg shadow-cyan-500/20 hover:brightness-110 disabled:opacity-50"
+              className="bs-btn-gold -skew-x-6 rounded-xl px-5 py-2 text-xs font-black tracking-wide uppercase disabled:opacity-50"
             >
-              {world.pendingEvent ? 'Jawab Event Dulu' : 'Continue →'}
+              {world.pendingEvent ? 'Jawab Event Dulu' : 'NEXT WEEK ▶'}
             </button>
           </div>
         </header>
@@ -708,6 +754,19 @@ export const CommandCenterApp: React.FC = () => {
         {/* Main Workspace Grid */}
         <main className="grid flex-1 gap-5 p-5 xl:grid-cols-12">
           <div className="xl:col-span-9">
+            {activeTab === 'CAMPUS' && org && (
+              <StadiumCampusHub
+                state={world}
+                org={org}
+                busy={busy}
+                onNavigate={(tab) => setActiveTab(tab)}
+                onPlayFixture={(divId, opponentId) => {
+                  setActiveTab('MATCH');
+                  handleStartMatch(divId, opponentId, DIVISION_REGISTRY[divId].tactics[0]);
+                }}
+              />
+            )}
+
             {activeTab === 'OVERVIEW' && !isManager && (
               <PlayerCareerHub
                 state={world}
@@ -821,7 +880,7 @@ export const CommandCenterApp: React.FC = () => {
             setWorld(loaded);
             setMatchSession(null);
             setMatchOutcome(null);
-            setActiveTab('OVERVIEW');
+            setActiveTab('CAMPUS');
           }}
           onActiveDeleted={() => {
             setWorld(null);

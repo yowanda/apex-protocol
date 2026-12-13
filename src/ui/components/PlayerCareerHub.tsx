@@ -14,6 +14,7 @@ import {
   RetireToManagerOptions,
 } from '../../types/playerCareer';
 import { WorldState } from '../../types/worldState';
+import { getPlayerRarity, getStatGrade } from '../assets/arcadeGrades';
 import { AttributeRadarChart } from './AttributeRadarChart';
 import { PlayerAvatar } from './PlayerAvatar';
 import { TeamCrest } from './TeamCrest';
@@ -29,38 +30,43 @@ interface PlayerCareerHubProps {
 
 const WEEKLY_ACTIONS: {
   id: PlayerWeeklyActionType;
+  icon: string;
   title: string;
   subtitle: string;
   staminaTag: string;
-  accent: string;
+  cardGrad: string;
 }[] = [
   {
     id: 'TRAIN_MECHANICS',
-    title: 'Latihan Mekanik Intensif',
-    subtitle: '+75 XP Potensi (fokus Mechanics, Consistency, Composure) · Discipline +',
-    staminaTag: 'Stamina -14',
-    accent: 'hover:border-cyan-400',
+    icon: '⚡',
+    title: 'Mechanics Training',
+    subtitle: '+75 XP Potensi (MEK / CON / CMP) · Discipline +',
+    staminaTag: 'STA -14',
+    cardGrad: 'from-sky-600/35 to-blue-950/90 border-sky-400/70',
   },
   {
     id: 'REVIEW_VOD',
-    title: 'Review VOD & Analisis MIA',
-    subtitle: '+78 XP Potensi (fokus Macro, Composure, Synergy) · Discipline +',
-    staminaTag: 'Stamina -9',
-    accent: 'hover:border-indigo-400',
+    icon: '📺',
+    title: 'VOD & MIA Analysis',
+    subtitle: '+78 XP Potensi (MAK / CMP / SYN) · Discipline +',
+    staminaTag: 'STA -9',
+    cardGrad: 'from-purple-600/35 to-indigo-950/90 border-purple-400/70',
   },
   {
     id: 'STREAMING',
-    title: 'Live Streaming & Konten',
-    subtitle: 'Pendapatan pribadi + Reputasi +2–4 + Moral +3 + 22 XP · Commercial +',
-    staminaTag: 'Stamina -11',
-    accent: 'hover:border-amber-400',
+    icon: '🎥',
+    title: 'Superstar Live Stream',
+    subtitle: 'Bonus Cash + Fame +2–4 + Morale +3 + 22 XP',
+    staminaTag: 'STA -11',
+    cardGrad: 'from-amber-500/35 to-blue-950/90 border-amber-400/70',
   },
   {
     id: 'REST',
-    title: 'Istirahat & Pemulihan Total',
-    subtitle: 'Pulihkan Stamina +22–30 dan Moral +6–10 untuk mencegah burnout.',
-    staminaTag: 'Stamina +25',
-    accent: 'hover:border-emerald-400',
+    icon: '💚',
+    title: 'Rest & Recovery',
+    subtitle: 'Pulihkan Stamina +22–30 & Morale +6–10!',
+    staminaTag: 'STA +25',
+    cardGrad: 'from-emerald-500/35 to-blue-950/90 border-emerald-400/70',
   },
 ];
 
@@ -90,13 +96,14 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
 
   if (!player) {
     return (
-      <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-xs text-slate-400">
+      <div className="bs-panel rounded-2xl p-6 text-xs text-blue-200">
         Data atlet Player Career tidak ditemukan.
       </div>
     );
   }
 
   const ovr = getPlayerAverageStat(player);
+  const rarity = getPlayerRarity(ovr, player.potential);
   const caStars = getAbilityStars(ovr);
   const paStars = getAbilityStars(player.potential);
   const nat = getNationalityInfo(player.nationality);
@@ -111,110 +118,105 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
         .filter((p): p is PlayerEntity => Boolean(p) && !p.isRetired && p.id !== player.id)
     : [];
 
-  const statItems: { key: keyof PlayerStats; label: string; color: string }[] = [
-    { key: 'mechanics', label: 'Mechanics', color: 'text-cyan-300' },
-    { key: 'macro', label: 'Macro IQ', color: 'text-indigo-300' },
-    { key: 'composure', label: 'Composure', color: 'text-sky-300' },
-    { key: 'synergy', label: 'Synergy', color: 'text-teal-300' },
-    { key: 'consistency', label: 'Consistency', color: 'text-emerald-300' },
+  const statItems: { key: keyof PlayerStats; label: string }[] = [
+    { key: 'mechanics', label: 'MEK' },
+    { key: 'macro', label: 'MAK' },
+    { key: 'composure', label: 'CMP' },
+    { key: 'synergy', label: 'SYN' },
+    { key: 'consistency', label: 'CON' },
   ];
 
   return (
     <div className="flex flex-col gap-5">
-      {/* 1. PRO HERO CARD: ANIMATED PORTRAIT + RADAR + POTENTIAL GROWTH */}
-      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-cyan-950/30 p-5">
+      {/* 1. MY PLAYER SUPERSTAR SHOWCASE */}
+      <section className="bs-panel-gold bs-speedlines rounded-2xl p-5">
         <div className="grid gap-5 lg:grid-cols-12">
-          {/* Left: Portrait & Identity */}
           <div className="flex flex-col justify-between gap-4 lg:col-span-8">
             <div className="flex flex-wrap items-center gap-4">
-              <PlayerAvatar player={player} size={84} showOvrBadge showFlag animated />
+              <PlayerAvatar player={player} size={92} showOvrBadge showFlag showRarity animated />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300 uppercase">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`-skew-x-6 rounded border px-2 py-0.5 font-mono text-[10px] font-black ${rarity.badgeClass}`}>
+                    {rarity.tier} SUPERSTAR
+                  </span>
+                  <span className="-skew-x-6 rounded bg-sky-400 px-2 py-0.5 text-[10px] font-black text-slate-950 uppercase">
                     {DIVISION_REGISTRY[player.division].displayName} · {player.role}
                   </span>
-                  <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                  <span className="rounded bg-blue-950/90 px-2 py-0.5 text-[10px] font-bold text-blue-100">
                     {nat.flag} {nat.label}
                   </span>
-                  {player.traits.map((tr) => (
-                    <span
-                      key={tr}
-                      className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[9px] font-bold text-amber-300"
-                    >
-                      {tr.replace('_', ' ')}
-                    </span>
-                  ))}
                 </div>
-                <h2 className="mt-1 text-2xl font-black tracking-tight text-white">
+                <h2 className="mt-1.5 text-2xl font-black tracking-tight text-white drop-shadow">
                   {player.name}
                 </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                  <TeamCrest orgId={currentOrg?.id} shortCode={currentOrg?.shortCode ?? 'FA'} size={22} />
-                  <span className="font-semibold text-slate-200">
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-blue-100">
+                  <TeamCrest orgId={currentOrg?.id} shortCode={currentOrg?.shortCode ?? 'FA'} size={24} />
+                  <span className="font-bold text-yellow-300">
                     {currentOrg?.name ?? 'Free Agent'}
                   </span>
-                  <span>· Usia {player.age} (Peak {player.peakAgeRange[0]}–{player.peakAgeRange[1]})</span>
-                  <span>· Gaji ${player.weeklySalary.toLocaleString('en-US')}/mg</span>
+                  <span>· Age {player.age}</span>
+                  <span>· ${player.weeklySalary.toLocaleString('en-US')}/w</span>
                 </div>
               </div>
             </div>
 
-            {/* FM27 Current Ability vs Potential Ability + XP Growth Bar */}
-            <div className="grid gap-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 sm:grid-cols-3">
+            {/* CA vs PA + Glowing XP Level Bar */}
+            <div className="bs-subcard grid gap-3 rounded-xl p-3.5 sm:grid-cols-3">
               <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase">
-                  Current Ability (CA)
-                </div>
-                <div className="mt-0.5 text-sm font-bold text-cyan-300">
-                  {formatStarString(caStars)} <span className="font-mono text-xs text-white">({ovr})</span>
+                <div className="text-[10px] font-black text-sky-300 uppercase">Current Ability</div>
+                <div className="mt-0.5 text-sm font-black text-yellow-300">
+                  {formatStarString(caStars)}{' '}
+                  <span className="font-mono text-xs text-white">({ovr})</span>
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase">
-                  Potential Ability (PA)
-                </div>
-                <div className="mt-0.5 text-sm font-bold text-amber-400">
+                <div className="text-[10px] font-black text-pink-300 uppercase">Potential Ceiling</div>
+                <div className="mt-0.5 text-sm font-black text-amber-300">
                   {formatStarString(paStars)}{' '}
                   <span className="font-mono text-xs text-white">({player.potential})</span>
                 </div>
               </div>
               <div>
-                <div className="flex justify-between text-[10px] font-bold text-slate-400 uppercase">
+                <div className="flex justify-between text-[10px] font-black text-emerald-300 uppercase">
                   <span>XP Level-Up</span>
-                  <span className="font-mono text-emerald-400">{xpPct}%</span>
+                  <span className="font-mono">{xpPct}%</span>
                 </div>
-                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-800">
+                <div className="mt-1.5 h-2.5 overflow-hidden rounded-full border border-slate-950 bg-slate-950">
                   <div
-                    className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-500"
+                    className="h-full rounded-full bg-gradient-to-r from-yellow-300 via-emerald-400 to-sky-400 transition-all duration-500"
                     style={{ width: `${xpPct}%` }}
                   />
                 </div>
-                <div className="mt-1 text-[10px] text-slate-500">
-                  Ruang berkembang: +{potentialGap} poin
+                <div className="mt-1 text-[10px] font-semibold text-blue-200">
+                  Potensi tersisa: +{potentialGap} poin
                 </div>
               </div>
             </div>
 
-            {/* 5 Core Attributes with Animated +1 Growth Pop */}
+            {/* 5 Core Attributes with Baseball Superstars Letter Grades */}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {statItems.map((st) => {
                 const val = player.stats[st.key];
+                const grade = getStatGrade(val);
                 const recentGain = player.lastStatGains?.[st.key];
                 return (
                   <div
                     key={st.key}
-                    className="relative rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 text-center"
+                    className="bs-subcard relative flex flex-col items-center rounded-xl p-2.5 text-center"
                   >
-                    <div className="text-[10px] text-slate-400 uppercase">{st.label}</div>
-                    <div className={`mt-0.5 font-mono text-base font-black ${st.color}`}>
+                    <span className="text-[10px] font-black text-blue-300 uppercase">{st.label}</span>
+                    <span
+                      className={`mt-1 -skew-x-6 rounded border px-2 py-0.2 font-mono text-xs font-black ${grade.pillClass}`}
+                    >
+                      {grade.grade}
+                    </span>
+                    <div className="mt-1 font-mono text-sm font-black text-white">
                       {val}
-                      <span className="text-[10px] font-normal text-slate-600">
-                        /{player.potential}
-                      </span>
+                      <span className="text-[10px] font-normal text-blue-400">/{player.potential}</span>
                     </div>
                     {recentGain && recentGain > 0 && (
-                      <span className="animate-stat-pop absolute -top-2 -right-1 rounded-full bg-emerald-500 px-1.5 py-0.5 font-mono text-[9px] font-black text-slate-950 shadow">
-                        ▲ +{recentGain}
+                      <span className="animate-stat-pop absolute -top-2 -right-1 rounded-full bg-emerald-400 px-1.5 py-0.5 font-mono text-[9px] font-black text-slate-950 shadow">
+                        ▲+{recentGain}
                       </span>
                     )}
                   </div>
@@ -223,55 +225,59 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
             </div>
           </div>
 
-          {/* Right: Radar Chart + Wealth/Condition */}
-          <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 lg:col-span-4">
+          {/* Right: Radar + Resource Strip */}
+          <div className="bs-subcard flex flex-col justify-between gap-3 rounded-2xl p-3.5 lg:col-span-4">
             <AttributeRadarChart stats={player.stats} size={175} />
-            <div className="grid grid-cols-3 gap-2 border-t border-slate-800 pt-2.5 text-center text-xs">
+            <div className="grid grid-cols-3 gap-2 border-t border-blue-500/30 pt-2.5 text-center text-xs">
               <div>
-                <div className="text-[9px] text-slate-400 uppercase">Tabungan</div>
-                <div className="font-mono font-bold text-emerald-400">
+                <div className="text-[9px] font-bold text-blue-300 uppercase">💰 Cash</div>
+                <div className="font-mono font-black text-emerald-300">
                   ${playerCareer.personalWealth.toLocaleString('en-US')}
                 </div>
               </div>
               <div>
-                <div className="text-[9px] text-slate-400 uppercase">Stamina</div>
+                <div className="text-[9px] font-bold text-blue-300 uppercase">⚡ Stamina</div>
                 <div
-                  className={`font-mono font-bold ${
-                    player.stamina < 40 ? 'text-rose-400' : 'text-emerald-400'
+                  className={`font-mono font-black ${
+                    player.stamina < 40 ? 'text-rose-400' : 'text-emerald-300'
                   }`}
                 >
                   {player.stamina}%
                 </div>
               </div>
               <div>
-                <div className="text-[9px] text-slate-400 uppercase">Reputasi</div>
-                <div className="font-mono font-bold text-amber-300">{player.reputation}</div>
+                <div className="text-[9px] font-bold text-blue-300 uppercase">★ Fame</div>
+                <div className="font-mono font-black text-yellow-300">{player.reputation}</div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. ALOKASI ENERGI MINGGUAN */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+      {/* 2. ARCADE WEEKLY ENERGY ACTIONS */}
+      <section className="bs-panel rounded-2xl p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-base font-bold text-white">Alokasi Energi & Pengembangan Potensi</h3>
-            <p className="text-xs text-slate-400">
-              Latihan & pertandingan live mengisi XP Potensi untuk menaikkan statistik hingga batas PA ({player.potential}).
+            <h3 className="text-base font-black tracking-wide text-yellow-300 uppercase">
+              ⚡ Weekly Training & Life Actions
+            </h3>
+            <p className="text-xs text-blue-200/80">
+              Gunakan slot energi mingguan untuk menembus batas Potential ({player.potential})!
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 rounded-xl border border-yellow-400/50 bg-blue-950/90 px-3 py-1.5">
             {Array.from({ length: playerCareer.maxWeeklyEnergy }).map((_, i) => (
               <span
                 key={i}
-                className={`h-3 w-8 rounded-full transition ${
-                  i < playerCareer.remainingEnergy ? 'bg-cyan-400' : 'bg-slate-800'
+                className={`text-base transition ${
+                  i < playerCareer.remainingEnergy ? 'scale-105 text-yellow-300' : 'opacity-25'
                 }`}
-              />
+              >
+                ⚡
+              </span>
             ))}
-            <span className="ml-2 font-mono text-xs font-bold text-cyan-300">
-              {playerCareer.remainingEnergy}/{playerCareer.maxWeeklyEnergy} Slot
+            <span className="ml-1 font-mono text-xs font-black text-white">
+              {playerCareer.remainingEnergy}/{playerCareer.maxWeeklyEnergy}
             </span>
           </div>
         </div>
@@ -287,29 +293,32 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
                 type="button"
                 disabled={disabled}
                 onClick={() => onPerformAction(act.id)}
-                className={`flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-left transition ${act.accent} disabled:opacity-45`}
+                className={`flex flex-col justify-between rounded-2xl border-2 bg-gradient-to-br p-4 text-left shadow-[0_5px_0_rgba(5,12,34,0.7)] transition hover:-translate-y-0.5 disabled:opacity-45 ${act.cardGrad}`}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-white">{act.title}</span>
+                    <span className="flex items-center gap-2 text-sm font-black text-white">
+                      <span className="text-lg">{act.icon}</span>
+                      <span>{act.title}</span>
+                    </span>
                     <span
-                      className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                      className={`-skew-x-6 rounded px-2 py-0.5 font-mono text-[10px] font-black ${
                         act.id === 'REST'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-slate-800 text-slate-300'
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'bg-slate-950/80 text-yellow-300'
                       }`}
                     >
                       {act.staminaTag}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{act.subtitle}</p>
+                  <p className="mt-1.5 text-xs font-medium text-blue-100/85">{act.subtitle}</p>
                 </div>
-                <div className="mt-3 text-[11px] font-semibold text-cyan-400">
+                <div className="mt-3 text-[11px] font-black tracking-wide text-yellow-300 uppercase">
                   {energyExhausted
-                    ? 'Slot Minggu Ini Habis'
+                    ? 'Energi Minggu Ini Habis'
                     : lowStaminaBlocked
-                      ? 'Butuh Istirahat Dulu'
-                      : 'Gunakan 1 Slot Energi →'}
+                      ? 'Stamina Kritis — Istirahat Dulu!'
+                      : 'GO! Gunakan 1 ⚡ →'}
                 </div>
               </button>
             );
@@ -317,11 +326,11 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
         </div>
 
         {playerCareer.weeklyActionLogs.length > 0 && (
-          <div className="mt-4 rounded-lg border border-slate-800 bg-slate-950 p-3">
-            <div className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-              Aktivitas Pekan {state.date.week}
+          <div className="bs-subcard mt-4 rounded-xl p-3">
+            <div className="mb-1.5 text-[10px] font-black tracking-wider text-yellow-300 uppercase">
+              Log Pekan {state.date.week}
             </div>
-            <ul className="space-y-1 text-xs text-slate-300">
+            <ul className="space-y-1 text-xs text-blue-100">
               {playerCareer.weeklyActionLogs.map((log, idx) => (
                 <li key={idx}>• {log.summary}</li>
               ))}
@@ -330,33 +339,28 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
         )}
       </section>
 
-      {/* 3. REKAN SETIM (SETIAP PEMAIN PUNYA PORTRAIT, NAMA RANDOM & POTENSI) */}
+      {/* 3. TEAMMATES */}
       {teammates.length > 0 && (
-        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-          <div className="mb-3">
-            <h3 className="text-sm font-bold text-white">
-              Rekan Setim di {currentOrg?.name} ({teammates.length} Pemain)
-            </h3>
-            <p className="text-xs text-slate-400">
-              Klik rekan setim untuk melihat profil lengkap, statistik acak, dan potensi perkembangannya.
-            </p>
-          </div>
+        <section className="bs-panel rounded-2xl p-5">
+          <h3 className="mb-3 text-sm font-black tracking-wider text-sky-300 uppercase">
+            👥 Rekan Setim — {currentOrg?.name}
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {teammates.map((tm) => (
               <button
                 key={tm.id}
                 type="button"
                 onClick={() => onSelectPlayer?.(tm)}
-                className="group flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/75 p-3 text-left transition hover:border-cyan-400"
+                className="bs-subcard group flex items-center gap-3 rounded-2xl p-3 text-left transition hover:border-yellow-300"
               >
-                <PlayerAvatar player={tm} size={48} showOvrBadge showFlag />
+                <PlayerAvatar player={tm} size={48} showOvrBadge showFlag showRarity />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-bold text-white group-hover:text-cyan-300">
+                  <div className="truncate text-xs font-black text-white group-hover:text-yellow-300">
                     {tm.name}
                   </div>
-                  <div className="text-[10px] font-semibold text-cyan-400 uppercase">{tm.role}</div>
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-400">
-                    Usia {tm.age} · PA <span className="text-amber-300">{tm.potential}</span>
+                  <div className="text-[10px] font-bold text-sky-300 uppercase">{tm.role}</div>
+                  <div className="mt-0.5 font-mono text-[10px] text-blue-200">
+                    Age {tm.age} · PA <span className="text-yellow-300">{tm.potential}</span>
                   </div>
                 </div>
               </button>
@@ -365,40 +369,42 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
         </section>
       )}
 
-      {/* 4. TAWARAN KONTRAK ORGANISASI LAIN */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-        <h3 className="text-sm font-bold text-white">Tawaran Kontrak Organisasi Lain</h3>
-        <p className="mt-0.5 mb-3 text-xs text-slate-400">
-          Tingkatkan OVR dan Reputasi untuk membuka pinangan dari tim Tier 2 dan Tier 1.
+      {/* 4. TRANSFER OFFERS */}
+      <section className="bs-panel rounded-2xl p-5">
+        <h3 className="text-sm font-black tracking-wider text-yellow-300 uppercase">
+          ⇄ Tawaran Kontrak Organisasi Lain
+        </h3>
+        <p className="mt-0.5 mb-3 text-xs text-blue-200/80">
+          Naikkan OVR & Fame untuk membuka pinangan tim Tier 2 dan Tier 1 (cooldown 14 minggu).
         </p>
 
         {transferOffers.length === 0 ? (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-blue-300">
             Belum ada organisasi lain yang membuka divisi {player.division.toUpperCase()}.
           </p>
         ) : (
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             {transferOffers.map((offer) => (
               <div
                 key={offer.orgId}
-                className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 text-xs"
+                className="bs-subcard flex flex-col justify-between rounded-2xl p-3.5 text-xs"
               >
                 <div className="flex items-start gap-3">
-                  <TeamCrest orgId={offer.orgId} shortCode={offer.shortCode} size={38} />
+                  <TeamCrest orgId={offer.orgId} shortCode={offer.shortCode} size={40} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-bold text-white">{offer.orgName}</span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                        Tier {offer.tier}
+                      <span className="truncate font-black text-white">{offer.orgName}</span>
+                      <span className="-skew-x-6 rounded bg-sky-400/20 px-1.5 py-0.5 text-[10px] font-black text-sky-300">
+                        TIER {offer.tier}
                       </span>
                     </div>
-                    <div className="mt-1 font-mono text-[11px] text-emerald-400">
-                      Gaji ${offer.offeredSalary.toLocaleString('en-US')}/mg · Bonus $
+                    <div className="mt-1 font-mono text-[11px] font-bold text-emerald-300">
+                      ${offer.offeredSalary.toLocaleString('en-US')}/w · Bonus $
                       {offer.signingBonus.toLocaleString('en-US')}
                     </div>
                     <div
-                      className={`mt-1 text-[11px] ${
-                        offer.eligible ? 'text-cyan-400' : 'text-slate-500'
+                      className={`mt-1 text-[11px] font-semibold ${
+                        offer.eligible ? 'text-yellow-300' : 'text-blue-300/60'
                       }`}
                     >
                       {offer.requirementNote}
@@ -409,9 +415,13 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
                   type="button"
                   disabled={busy || !offer.eligible}
                   onClick={() => onTransferOrg(offer.orgId)}
-                  className="mt-3 w-full rounded-lg bg-cyan-500 py-1.5 font-bold text-slate-950 hover:bg-cyan-400 disabled:bg-slate-800 disabled:text-slate-500"
+                  className={`mt-3 w-full rounded-xl py-2 text-xs font-black uppercase ${
+                    offer.eligible
+                      ? 'bs-btn-cyan'
+                      : 'bg-blue-950 text-blue-400/50 disabled:opacity-60'
+                  }`}
                 >
-                  {offer.eligible ? 'Pindah ke Tim Ini' : 'Syarat Belum Terpenuhi'}
+                  {offer.eligible ? 'Sign Contract →' : 'Syarat Belum Terpenuhi'}
                 </button>
               </div>
             ))}
@@ -419,43 +429,41 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
         )}
       </section>
 
-      {/* 5. PENSIUN -> MANAGER CAREER */}
-      <section className="rounded-2xl border border-amber-500/30 bg-slate-900 p-5">
+      {/* 5. RETIRE TO MANAGER */}
+      <section className="bs-panel-gold rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-amber-300">
-              Pensiun dari Atlet & Lanjut Jadi Manajer
+            <h3 className="text-sm font-black tracking-wide text-yellow-300 uppercase">
+              👑 Pensiun & Lanjut Jadi Manager
             </h3>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Seluruh sejarah liga, rival, memori MIA, dan tabungan pribadimu tetap berlanjut di
-              dunia yang sama.
+            <p className="mt-0.5 text-xs text-blue-200/85">
+              Seluruh sejarah liga, rival, memori MIA, dan tabungan pribadimu tetap berlanjut.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setShowRetirePanel((prev) => !prev)}
-            className="rounded-lg border border-amber-500/50 bg-amber-500/15 px-4 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/25"
+            className="bs-btn-gold rounded-xl px-4 py-2 text-xs font-black uppercase"
           >
-            {showRetirePanel ? 'Tutup Opsi Pensiun' : 'Rencanakan Pensiun'}
+            {showRetirePanel ? 'Tutup Panel' : 'Rencanakan Pensiun'}
           </button>
         </div>
 
         {showRetirePanel && (
-          <div className="mt-4 space-y-4 border-t border-slate-800 pt-4">
+          <div className="mt-4 space-y-4 border-t border-blue-400/30 pt-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <button
                 type="button"
                 onClick={() => setRetirePath('FOUND_NEW_ORG')}
-                className={`rounded-xl border p-3.5 text-left text-xs ${
+                className={`rounded-xl border-2 p-3.5 text-left text-xs ${
                   retirePath === 'FOUND_NEW_ORG'
-                    ? 'border-cyan-400 bg-cyan-950/30 text-white'
-                    : 'border-slate-800 bg-slate-950 text-slate-400'
+                    ? 'border-yellow-300 bg-blue-900/70 text-white'
+                    : 'border-blue-500/30 bg-blue-950/70 text-blue-200'
                 }`}
               >
-                <div className="font-bold">Dirikan Organisasi Baru (Tier 3)</div>
-                <p className="mt-1 text-[11px] opacity-80">
-                  Gunakan tabungan ${playerCareer.personalWealth.toLocaleString('en-US')} + modal
-                  awal untuk membangun dinasti dari nol.
+                <div className="font-black">Dirikan Organisasi Baru (Tier 3)</div>
+                <p className="mt-1 text-[11px] opacity-85">
+                  Modal tabungan ${playerCareer.personalWealth.toLocaleString('en-US')} + investor awal.
                 </p>
               </button>
 
@@ -463,18 +471,15 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
                 type="button"
                 disabled={!currentOrg}
                 onClick={() => setRetirePath('TAKEOVER_CURRENT_ORG')}
-                className={`rounded-xl border p-3.5 text-left text-xs disabled:opacity-40 ${
+                className={`rounded-xl border-2 p-3.5 text-left text-xs disabled:opacity-40 ${
                   retirePath === 'TAKEOVER_CURRENT_ORG'
-                    ? 'border-cyan-400 bg-cyan-950/30 text-white'
-                    : 'border-slate-800 bg-slate-950 text-slate-400'
+                    ? 'border-yellow-300 bg-blue-900/70 text-white'
+                    : 'border-blue-500/30 bg-blue-950/70 text-blue-200'
                 }`}
               >
-                <div className="font-bold">
-                  Ambil Alih {currentOrg?.name ?? 'Organisasi Saat Ini'}
-                </div>
-                <p className="mt-1 text-[11px] opacity-80">
-                  Langsung menduduki kursi Manajer di tim terakhirmu dengan kepercayaan awal CEO
-                  75%.
+                <div className="font-black">Ambil Alih {currentOrg?.name ?? 'Tim Saat Ini'}</div>
+                <p className="mt-1 text-[11px] opacity-85">
+                  Langsung pimpin tim terakhirmu dengan kepercayaan awal CEO 75%.
                 </p>
               </button>
             </div>
@@ -482,28 +487,28 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
             {retirePath === 'FOUND_NEW_ORG' && (
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">Nama Organisasi</label>
+                  <label className="mb-1 block text-[11px] font-bold text-blue-200">Nama Organisasi</label>
                   <input
                     value={newOrgName}
                     onChange={(e) => setNewOrgName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                    className="w-full rounded-xl border border-blue-400/40 bg-slate-950 p-2 text-xs text-white"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">Kode (3-4 Huruf)</label>
+                  <label className="mb-1 block text-[11px] font-bold text-blue-200">Kode (3-4 Huruf)</label>
                   <input
                     value={newOrgCode}
                     maxLength={4}
                     onChange={(e) => setNewOrgCode(e.target.value.toUpperCase())}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 font-mono text-xs text-white"
+                    className="w-full rounded-xl border border-blue-400/40 bg-slate-950 p-2 font-mono text-xs text-white"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-slate-400">Divisi Pembuka</label>
+                  <label className="mb-1 block text-[11px] font-bold text-blue-200">Divisi Pembuka</label>
                   <select
                     value={startingDiv}
                     onChange={(e) => setStartingDiv(e.target.value as DivisionId)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+                    className="w-full rounded-xl border border-blue-400/40 bg-slate-950 p-2 text-xs text-white"
                   >
                     {(Object.keys(DIVISION_REGISTRY) as DivisionId[]).map((d) => (
                       <option key={d} value={d}>
@@ -518,13 +523,13 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
             <div className="flex flex-wrap items-center justify-end gap-2">
               {confirmRetireStep ? (
                 <>
-                  <span className="text-xs font-semibold text-amber-300">
+                  <span className="text-xs font-bold text-yellow-300">
                     Yakin pensiun permanen dari karier atlet?
                   </span>
                   <button
                     type="button"
                     onClick={() => setConfirmRetireStep(false)}
-                    className="rounded-xl bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700"
+                    className="rounded-xl bg-blue-950 px-3.5 py-2 text-xs font-bold text-blue-200"
                   >
                     Batal
                   </button>
@@ -540,7 +545,7 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
                         startingDivision: startingDiv,
                       });
                     }}
-                    className="rounded-xl bg-rose-500 px-5 py-2 text-xs font-black text-white hover:bg-rose-400 disabled:opacity-50"
+                    className="bs-btn-rose rounded-xl px-5 py-2 text-xs font-black uppercase disabled:opacity-50"
                   >
                     Ya, Pensiun Sekarang →
                   </button>
@@ -550,7 +555,7 @@ export const PlayerCareerHub: React.FC<PlayerCareerHubProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmRetireStep(true)}
-                  className="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                  className="bs-btn-gold rounded-xl px-5 py-2.5 text-xs font-black uppercase disabled:opacity-50"
                 >
                   Konfirmasi Pensiun & Masuk Manager Career →
                 </button>

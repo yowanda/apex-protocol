@@ -4,6 +4,7 @@ import { DIVISION_REGISTRY } from '../../divisions';
 import { PlayerId } from '../../types/core';
 import { PlayerEntity } from '../../types/division';
 import { WorldState } from '../../types/worldState';
+import { getPlayerRarity, getStatGrade } from '../assets/arcadeGrades';
 import { AttributeRadarChart } from './AttributeRadarChart';
 import { PlayerAvatar } from './PlayerAvatar';
 import { TeamCrest } from './TeamCrest';
@@ -44,6 +45,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   const isOwnPlayer = player.orgId !== null && player.orgId === state.controlledOrgId;
   const isManager = state.activeMode === 'MANAGER_CAREER';
   const ovr = getPlayerAverageStat(player);
+  const rarity = getPlayerRarity(ovr, player.potential);
   const marketValue = calculateTransferFee(player);
   const [peakMin, peakMax] = player.peakAgeRange;
   const careerPhase =
@@ -64,17 +66,20 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-4"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div className="bs-panel-gold animate-pop-bounce flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl">
         {/* Top Banner */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-gradient-to-r from-slate-950 via-slate-900 to-cyan-950/40 px-6 py-5">
           <div className="flex items-center gap-4">
-            <PlayerAvatar player={player} size={76} showOvrBadge />
+            <PlayerAvatar player={player} size={82} showOvrBadge showFlag showRarity />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300 uppercase">
                   {DIVISION_REGISTRY[player.division].displayName} · {player.role}
                 </span>
-                <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                <span className={`-skew-x-6 rounded border px-2 py-0.5 font-mono text-[10px] font-black ${rarity.badgeClass}`}>
+                  {rarity.tier}
+                </span>
+                <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] font-bold text-yellow-300">
                   {careerPhase}
                 </span>
               </div>
@@ -152,11 +157,19 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                       <div className="font-semibold text-white">{row.label}</div>
                       <div className="text-[10px] text-slate-500">{row.desc}</div>
                     </div>
-                    <span
-                      className={`min-w-10 rounded-lg border px-2.5 py-1 text-center font-mono text-sm font-black ${statColor(row.val)}`}
-                    >
-                      {row.val}
-                    </span>
+                    {(() => {
+                      const gr = getStatGrade(row.val);
+                      return (
+                        <div className="flex items-center gap-2">
+                          <span className={`-skew-x-6 rounded border px-2 py-0.5 font-mono text-xs font-black ${gr.pillClass}`}>
+                            {gr.grade}
+                          </span>
+                          <span className={`min-w-10 rounded-lg border px-2.5 py-1 text-center font-mono text-sm font-black ${statColor(row.val)}`}>
+                            {row.val}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
