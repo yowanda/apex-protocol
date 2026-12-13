@@ -1,172 +1,287 @@
-// APEX PROTOCOL — Match Engine berbasis fase
-import type { DivisionId, MatchTacticId, OrgId, PlayerEntity, WorldState } from '../types/index';
-import { DIVISIONS, tacticLabel } from '../divisions/index';
-import type { Prng } from './prng';
+import {
+  evaluateDraftMatchup,
+  HERO_BY_ID,
+  MatchDraftState,
+} from '../data/heroPools';
+import { DIVISION_REGISTRY } from '../divisions';
+import { clamp } from '../divisions/helpers';
+import { DivisionId, OrgId } from '../types/core';
+import {
+  DivisionMetaState,
+  MatchTacticId,
+  PhaseEvaluationResult,
+  PlayerEntity,
+} from '../types/division';
+import { TeamMentality } from './livePlayEvents';
+import { SeededRng } from './prng';
 
-export interface MatchSession {
-  division: DivisionId;
+export interface MatchLiveModifiers {
+  homeMomentumShift?: number; // Net momentum shift from Live Play Events, Shouts & Timeout
+  homeZoneBonus?: number;     // -0.06 to +0.06 multiplier from net Tactical Zone control
+  homeMentality?: TeamMentality;
+}
+
+export interface MatchSessionState {
+  matchId: string;
+  divisionId: DivisionId;
   homeOrgId: OrgId;
   awayOrgId: OrgId;
-  phaseIndex: number;
+  currentPhaseIndex: number;
+  totalPhases: number;
   homeScore: number;
   awayScore: number;
-  momentum: number;
-  log: string[];
-  finished: boolean;
-  winnerOrgId: OrgId | null;
+  momentum: number; // -100 to 100
+  activeTactics: { home: MatchTacticId; away: MatchTacticId };
+  draft?: MatchDraftState;
+  aiTimeoutUsed: boolean;
+  staminaCostOverride?: number;
+  logs: string[];
+  latestMiaHint: string | null;
+  isFinished: boolean;
 }
 
-const finalizedSessions = new WeakSet<MatchSession>();
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, v));
-}
-
-export function rosterOf(state: WorldState, orgId: OrgId, division: DivisionId): PlayerEntity[] {
-  const org = state.organizations[orgId];
-  if (!org) return [];
-  const ids = org.rosters[division] ?? [];
-  const roster: PlayerEntity[] = [];
-  for (const id of ids) {
-    const p = state.players[id];
-    if (p && !p.isRetired) roster.push(p);
-  }
-  return roster;
-}
-
-function orgName(state: WorldState, orgId: OrgId): string {
-  return state.organizations[orgId]?.name ?? orgId;
+export interface MatchOutcomeSummary {
+  matchId: string;
+  divisionId: DivisionId;
+  homeOrgId: OrgId;
+  awayOrgId: OrgId;
+  homeScore: number;
+  awayScore: number;
+  winnerOrgId: OrgId;
+  loserOrgId: OrgId;
+  staminaCost: number;
+  moraleDeltaWinner: number;
+  moraleDeltaLoser: number;
 }
 
 export function createMatchSession(
-  state: WorldState,
-  division: DivisionId,
+  matchId: string,
+  divisionId: DivisionId,
   homeOrgId: OrgId,
   awayOrgId: OrgId,
-): MatchSession {
+  homeTactic?: MatchTacticId,
+  awayTactic?: MatchTacticId,
+  draft?: MatchDraftState
+): MatchSessionState {
+  const mod = DIVISION_REGISTRY[divisionId];
+  const initLogs = [`Pertandingan ${mod.displayName} dimulai!`];
+  if (draft) {
+    const homeHeroNames = Object.values(draft.homePicks)
+      .map((id) => HERO_BY_ID[id]?.name ?? id)
+      .join(', ');
+    const awayHeroNames = Object.values(draft.awayPicks)
+      .map((id) => HERO_BY_ID[id]?.name ?? id)
+      .join(', ');
+    initLogs.push(`[DRAFT LOCKED] Home: ${homeHeroNames} | Away: ${awayHeroNames}`);
+  }
+
   return {
-    division,
+    matchId,
+    divisionId,
     homeOrgId,
     awayOrgId,
-    phaseIndex: 0,
+    currentPhaseIndex: 0,
+    totalPhases: mod.phases.length,
     homeScore: 0,
     awayScore: 0,
     momentum: 0,
-    log: [`${DIVISIONS[division].displayName}: ${orgName(state, homeOrgId)} vs ${orgName(state, awayOrgId)} dimulai.`],
-    finished: false,
-    winnerOrgId: null,
+    activeTactics: {
+      home: homeTactic ?? mod.tactics[0],
+      away: awayTactic ?? mod.tactics[0],
+    },
+    draft,
+    aiTimeoutUsed: false,
+    logs: initLogs,
+    latestMiaHint: null,
+    isFinished: false,
   };
 }
 
-/** Taktik AI lawan: menyesuaikan skor — tertinggal cenderung counter, unggul cenderung bertahan. */
-function pickAwayTactic(session: MatchSession, homeTactic: MatchTacticId, prng: Prng): MatchTacticId {
-  const tactics = DIVISIONS[session.division].tactics;
-  const homeIdx = tactics.indexOf(homeTactic);
-  // Taktik yang meng-counter homeTactic: index-1 (karena taktik[i] mengalahkan taktik[i+1]).
-  const counter = homeIdx >= 0 ? tactics[(homeIdx + tactics.length - 1) % tactics.length] as MatchTacticId : tactics[0] as MatchTacticId;
-  const awayTrailing = session.awayScore < session.homeScore;
-  const awayLeading = session.awayScore > session.homeScore;
-  const roll = prng.next();
-  if (awayTrailing && roll < 0.65) return counter;
-  if (awayLeading && roll < 0.4) return counter;
-  if (roll < 0.75) return prng.pick(tactics);
-  return counter;
+function adaptAwayAiTactic(
+  session: MatchSessionState,
+  meta: DivisionMetaState,
+  rng: SeededRng
+): void {
+  const mod = DIVISION_REGISTRY[session.divisionId];
+  if (session.currentPhaseIndex === 0) return;
+
+  if (!session.aiTimeoutUsed && session.momentum >= 22) {
+    session.aiTimeoutUsed = true;
+    session.momentum = clamp(session.momentum - 12, -100, 100);
+    session.logs.push(
+      '[AI TIMEOUT] Pelatih lawan memanggil Tactical Timeout untuk memutus momentum timmu (-12 Momentum).'
+    );
+  }
+
+  const homeIdx = mod.tactics.indexOf(session.activeTactics.home);
+  if (homeIdx !== -1 && rng.next() < 0.55) {
+    const counterIdx = (homeIdx + mod.tactics.length - 1) % mod.tactics.length;
+    const nextAway = mod.tactics[counterIdx];
+    if (nextAway !== session.activeTactics.away) {
+      session.activeTactics.away = nextAway;
+      session.logs.push(`[AI ADAPT] Lawan mengubah taktik ke ${nextAway} untuk meredam strategimu.`);
+    }
+  } else {
+    const bestMeta = [...mod.tactics].sort(
+      (a, b) => (meta.metaModifiers[b] ?? 1) - (meta.metaModifiers[a] ?? 1)
+    )[0];
+    session.activeTactics.away = bestMeta;
+  }
 }
 
 export function advanceMatchPhase(
-  state: WorldState,
-  session: MatchSession,
-  homeTactic: MatchTacticId,
-  prng: Prng,
-): MatchSession {
-  if (session.finished) return session;
-  const mod = DIVISIONS[session.division];
-  const phaseName = mod.phases[session.phaseIndex] ?? `Fase ${session.phaseIndex + 1}`;
-  const awayTactic = pickAwayTactic(session, homeTactic, prng);
-  const result = mod.evaluatePhase(
-    {
-      phaseIndex: session.phaseIndex,
-      phaseName,
-      homeScore: session.homeScore,
-      awayScore: session.awayScore,
-      momentum: session.momentum,
-      activeTactics: { home: homeTactic, away: awayTactic },
-    },
-    rosterOf(state, session.homeOrgId, session.division),
-    rosterOf(state, session.awayOrgId, session.division),
-    state.divisionMeta[session.division],
-    prng.next(),
-  );
-  session.homeScore += result.scoreDeltaHome;
-  session.awayScore += result.scoreDeltaAway;
-  session.momentum = clamp(session.momentum + result.momentumDelta, -50, 50);
-  session.log.push(result.commentaryLog);
-  session.log.push(
-    `Skor sementara: ${orgName(state, session.homeOrgId)} ${session.homeScore} - ${session.awayScore} ${orgName(state, session.awayOrgId)} (taktik: ${tacticLabel(homeTactic)} vs ${tacticLabel(awayTactic)}).`,
-  );
-  if (result.miaTacticalHint) session.log.push(result.miaTacticalHint);
-  session.phaseIndex += 1;
-  if (session.phaseIndex >= mod.phases.length) session.finished = true;
-  return session;
-}
+  session: MatchSessionState,
+  homeRoster: readonly PlayerEntity[],
+  awayRoster: readonly PlayerEntity[],
+  meta: DivisionMetaState,
+  rng: SeededRng,
+  overrideHomeTactic?: MatchTacticId,
+  overrideAwayTactic?: MatchTacticId,
+  liveModifiers?: MatchLiveModifiers
+): PhaseEvaluationResult | null {
+  if (session.isFinished) return null;
 
-function rosterAvgStats(roster: PlayerEntity[]): number {
-  if (roster.length === 0) return 0;
-  let sum = 0;
-  for (const p of roster) {
-    sum += (p.stats.mechanics + p.stats.macro + p.stats.composure + p.stats.synergy + p.stats.consistency) / 5;
+  const mod = DIVISION_REGISTRY[session.divisionId];
+  if (overrideHomeTactic) session.activeTactics.home = overrideHomeTactic;
+  if (overrideAwayTactic) {
+    session.activeTactics.away = overrideAwayTactic;
+  } else if (liveModifiers) {
+    adaptAwayAiTactic(session, meta, rng);
   }
-  return sum / roster.length;
-}
 
-export function finalizeMatch(
-  state: WorldState,
-  session: MatchSession,
-): { winnerOrgId: OrgId; homeScore: number; awayScore: number } {
-  session.finished = true;
-  let winnerOrgId: OrgId;
-  if (session.homeScore > session.awayScore) winnerOrgId = session.homeOrgId;
-  else if (session.awayScore > session.homeScore) winnerOrgId = session.awayOrgId;
-  else {
-    // Tie-breaker deterministik: rata-rata atribut roster, lalu momentum, lalu tuan rumah.
-    const homeAvg = rosterAvgStats(rosterOf(state, session.homeOrgId, session.division));
-    const awayAvg = rosterAvgStats(rosterOf(state, session.awayOrgId, session.division));
-    if (homeAvg !== awayAvg) winnerOrgId = homeAvg > awayAvg ? session.homeOrgId : session.awayOrgId;
-    else winnerOrgId = session.momentum >= 0 ? session.homeOrgId : session.awayOrgId;
-    session.log.push(`Skor imbang ${session.homeScore}-${session.awayScore}; tie-breaker dimenangkan ${orgName(state, winnerOrgId)}.`);
-  }
-  session.winnerOrgId = winnerOrgId;
-
-  if (!finalizedSessions.has(session)) {
-    finalizedSessions.add(session);
-    const loserOrgId = winnerOrgId === session.homeOrgId ? session.awayOrgId : session.homeOrgId;
-    for (const p of rosterOf(state, winnerOrgId, session.division)) {
-      p.stamina = clamp(p.stamina - 12, 0, 100);
-      p.morale = clamp(p.morale + 6, 0, 100);
-    }
-    for (const p of rosterOf(state, loserOrgId, session.division)) {
-      p.stamina = clamp(p.stamina - 12, 0, 100);
-      p.morale = clamp(p.morale - 7, 0, 100);
-    }
-    session.log.push(
-      `Hasil akhir: ${orgName(state, session.homeOrgId)} ${session.homeScore} - ${session.awayScore} ${orgName(state, session.awayOrgId)}. Pemenang: ${orgName(state, winnerOrgId)}.`,
+  if (liveModifiers?.homeMomentumShift) {
+    session.momentum = clamp(
+      session.momentum + clamp(liveModifiers.homeMomentumShift, -30, 30),
+      -100,
+      100
     );
   }
-  return { winnerOrgId, homeScore: session.homeScore, awayScore: session.awayScore };
+
+  if (liveModifiers?.homeMentality) {
+    session.staminaCostOverride =
+      liveModifiers.homeMentality === 'ALL_OUT'
+        ? 15
+        : liveModifiers.homeMentality === 'ATTACKING'
+          ? 13
+          : liveModifiers.homeMentality === 'DEFENSIVE'
+            ? 9
+            : 11;
+  }
+
+  // 1. Base Power dari Stat Pemain + Stamina + Moral + Taktik + Meta Patch
+  const baseResult = mod.evaluatePhase({
+    phaseIndex: session.currentPhaseIndex,
+    homeRoster,
+    awayRoster,
+    homeTactic: session.activeTactics.home,
+    awayTactic: session.activeTactics.away,
+    meta,
+    momentum: session.momentum,
+    rollNoise: () => rng.next(),
+  });
+
+  // 2. Fair Draft Matchup Multiplier (Mastery + Role Fit + Counters + Early/Mid/Late Power Curve + Synergy)
+  const draftEval = evaluateDraftMatchup({
+    draft: session.draft,
+    homeRoster,
+    awayRoster,
+    phaseIndex: session.currentPhaseIndex,
+  });
+
+  // 3. Tactical Zone Control Multiplier (-6% .. +6%)
+  const zoneMult = 1 + clamp(liveModifiers?.homeZoneBonus ?? 0, -0.06, 0.06);
+
+  const adjustedHomePower = Number(
+    (baseResult.homePower * draftEval.homeDraftMult * zoneMult).toFixed(1)
+  );
+  const adjustedAwayPower = Number(
+    (baseResult.awayPower * draftEval.awayDraftMult).toFixed(1)
+  );
+
+  const diff = adjustedHomePower - adjustedAwayPower;
+  const homeWonPhase = diff >= 0;
+
+  // Sisipkan highlight hero & skill ke commentary fase jika draft aktif
+  let skillHighlight = '';
+  if (session.draft) {
+    const winningPicks = homeWonPhase ? session.draft.homePicks : session.draft.awayPicks;
+    const winningRoster = homeWonPhase ? homeRoster : awayRoster;
+    const mvp = winningRoster[session.currentPhaseIndex % Math.max(1, winningRoster.length)];
+    const mvpHero = mvp ? HERO_BY_ID[winningPicks[mvp.id]] : undefined;
+    if (mvp && mvpHero) {
+      skillHighlight = ` ${mvp.name} (${mvpHero.name}) jadi pembeda lewat ${mvpHero.signatureSkill.name}!`;
+    }
+  }
+
+  const result: PhaseEvaluationResult = {
+    ...baseResult,
+    homePower: adjustedHomePower,
+    awayPower: adjustedAwayPower,
+    homeScoreDelta: homeWonPhase ? 1 : 0,
+    awayScoreDelta: homeWonPhase ? 0 : 1,
+    momentumDelta: Math.round(clamp(diff * 1.35, -26, 26)),
+    commentary: homeWonPhase
+      ? `[${baseResult.phaseName}] ${session.activeTactics.home} unggul (${adjustedHomePower} vs ${adjustedAwayPower}, Draft ${draftEval.homeDraftRating} vs ${draftEval.awayDraftRating}).${skillHighlight}`
+      : `[${baseResult.phaseName}] Lawan (${session.activeTactics.away}) mengungguli fase (${adjustedAwayPower} vs ${adjustedHomePower}, Draft ${draftEval.awayDraftRating} vs ${draftEval.homeDraftRating}).${skillHighlight}`,
+  };
+
+  session.homeScore += result.homeScoreDelta;
+  session.awayScore += result.awayScoreDelta;
+  session.momentum = clamp(session.momentum + result.momentumDelta, -100, 100);
+  session.logs.push(result.commentary);
+  session.latestMiaHint = result.miaHint;
+  session.currentPhaseIndex += 1;
+
+  if (session.currentPhaseIndex >= session.totalPhases) {
+    if (session.homeScore === session.awayScore) {
+      if (session.momentum >= 0) session.homeScore += 1;
+      else session.awayScore += 1;
+    }
+    session.isFinished = true;
+  }
+
+  return result;
+}
+
+export function finalizeMatchOutcome(session: MatchSessionState): MatchOutcomeSummary {
+  const homeWon = session.homeScore >= session.awayScore;
+  return {
+    matchId: session.matchId,
+    divisionId: session.divisionId,
+    homeOrgId: session.homeOrgId,
+    awayOrgId: session.awayOrgId,
+    homeScore: session.homeScore,
+    awayScore: session.awayScore,
+    winnerOrgId: homeWon ? session.homeOrgId : session.awayOrgId,
+    loserOrgId: homeWon ? session.awayOrgId : session.homeOrgId,
+    staminaCost: session.staminaCostOverride ?? 11,
+    moraleDeltaWinner: 5,
+    moraleDeltaLoser: -4,
+  };
 }
 
 export function simulateFullMatch(
-  state: WorldState,
-  division: DivisionId,
+  matchId: string,
+  divisionId: DivisionId,
   homeOrgId: OrgId,
   awayOrgId: OrgId,
-  prng: Prng,
-): { winnerOrgId: OrgId; homeScore: number; awayScore: number; log: string[] } {
-  const session = createMatchSession(state, division, homeOrgId, awayOrgId);
-  const tactics = DIVISIONS[division].tactics;
-  while (!session.finished) {
-    advanceMatchPhase(state, session, prng.pick(tactics), prng);
+  homeRoster: readonly PlayerEntity[],
+  awayRoster: readonly PlayerEntity[],
+  meta: DivisionMetaState,
+  rng: SeededRng,
+  homeTactic?: MatchTacticId,
+  awayTactic?: MatchTacticId
+): MatchOutcomeSummary {
+  const session = createMatchSession(
+    matchId,
+    divisionId,
+    homeOrgId,
+    awayOrgId,
+    homeTactic,
+    awayTactic
+  );
+  while (!session.isFinished) {
+    advanceMatchPhase(session, homeRoster, awayRoster, meta, rng);
   }
-  const result = finalizeMatch(state, session);
-  return { ...result, log: session.log };
+  return finalizeMatchOutcome(session);
 }

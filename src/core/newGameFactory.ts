@@ -1,53 +1,53 @@
-// APEX PROTOCOL — pembuatan dunia baru (org, roster, liga, staf, MIA)
+import { DIVISION_REGISTRY } from '../divisions';
+import { evaluateMiaBriefing } from '../mia/utilityAI';
+import { DivisionId, GameMode, LeagueId, OrgId, ProgressionTier } from '../types/core';
+import { DivisionMetaState, LeagueEntity, PlayerEntity } from '../types/division';
+import { DivisionDelegationConfig, StaffEntity, StaffTrait } from '../types/staff';
+import { CURRENT_SCHEMA_VERSION, OrganizationEntity, WorldState } from '../types/worldState';
+import { createInitialBoardState } from './boardEngine';
 import {
-  CURRENT_SCHEMA_VERSION,
-  type DivisionDelegationConfig, type DivisionId, type GameMode, type LeagueEntity,
-  type OrganizationEntity, type PlayerEntity, type ProgressionTier, type StaffEntity,
-  type StaffTrait, type WorldState,
-} from '../types';
-import { DIVISIONS } from '../divisions';
-import { Prng } from './prng';
-import { generateFixtures } from './leagueEngine';
+  createInitialCareerHistoryState,
+  resetAndGenerateSeasonSchedules,
+} from './leagueEngine';
+import { createInitialPlayerCareerState } from './playerCareerEngine';
+import { generateProceduralPlayer } from './playerGenerator';
+import { createInitialPrngState, SeededRng } from './prng';
 
-const FIRST_NAMES = [
-  'Andika', 'Bima', 'Cahya', 'Dimas', 'Eko', 'Fajar', 'Galih', 'Hendra', 'Ilham', 'Joko',
-  'Krisna', 'Lukman', 'Maulana', 'Nanda', 'Oka', 'Putra', 'Raka', 'Satria', 'Taufik', 'Umar',
-  'Vino', 'Wahyu', 'Yoga', 'Zaki', 'Arif', 'Bagas', 'Candra', 'Dedi', 'Erwin', 'Fikri',
-  'Gilang', 'Hafiz', 'Irfan', 'Jaya', 'Kevin', 'Luthfi', 'Mario', 'Novan', 'Oscar', 'Pandu',
-];
-const LAST_NAMES = [
-  'Pratama', 'Saputra', 'Wijaya', 'Nugroho', 'Hidayat', 'Firmansyah', 'Ramadhan', 'Setiawan',
-  'Kurniawan', 'Anggara', 'Permana', 'Syahputra', 'Mahardika', 'Utama', 'Prabowo', 'Santoso',
-  'Hartono', 'Gunawan', 'Salim', 'Halim', 'Wibowo', 'Susanto', 'Hakim', 'Maulana', 'Rahman',
-  'Fauzi', 'Akbar', 'Nugraha', 'Pramudya', 'Saputro', 'Yulianto', 'Andrianto', 'Budiman',
-  'Cahyono', 'Darmawan', 'Effendi', 'Fitrianto', 'Gunadi', 'Handoko', 'Irawan',
-];
+export interface NewGameOptions {
+  saveName: string;
+  mode: GameMode;
+  startingDivision: DivisionId;
+  customOrgName?: string;
+  customOrgCode?: string;
+  customPlayerName?: string;
+  customPlayerRole?: string;
+}
 
-const AI_ORG_DEFS: { name: string; tier: ProgressionTier }[] = [
-  { name: 'Valkyrie', tier: 1 },
-  { name: 'Kurogane', tier: 1 },
-  { name: 'Nova Prime', tier: 1 },
-  { name: 'Aether', tier: 1 },
-  { name: 'Titan', tier: 2 },
-  { name: 'Garuda X', tier: 2 },
-  { name: 'Ronin', tier: 2 },
-  { name: 'Vortex', tier: 2 },
-  { name: 'Solaris', tier: 3 },
-  { name: 'Kraken', tier: 3 },
-  { name: 'Phantom', tier: 3 },
-];
-const EXTRA_ORG_NAMES = ['Nebula', 'Onyx', 'Zenith', 'Sakura', 'Falcon', 'Hydra', 'Quantum', 'Echo', 'Monsoon', 'Sable'];
-const ALL_DIVISIONS: DivisionId[] = ['moba', 'fps', 'battle_royale'];
-const TIER_NAMES: Record<number, string> = { 1: 'Global', 2: 'Regional', 3: 'Amateur', 4: 'Legacy' };
-const STAT_RANGE: Record<number, [number, number]> = { 1: [75, 92], 2: [60, 78], 3: [45, 65], 4: [85, 97] };
-const AI_BUDGET: Record<number, number> = { 1: 180000, 2: 80000, 3: 30000 };
-const STAFF_TRAITS: StaffTrait[] = [
-  'CALM_UNDER_PRESSURE', 'DISCIPLINARIAN', 'MEDIA_SAVVY', 'YOUTH_DEVELOPER', 'BUDGET_HAWK',
+const AI_ORGS: readonly { name: string; code: string; tier: ProgressionTier; budget: number }[] = [
+  { name: 'Valkyrie Gaming', code: 'VLK', tier: 3, budget: 32000 },
+  { name: 'Kurogane Esports', code: 'KRG', tier: 3, budget: 28000 },
+  { name: 'Nova Syndicate', code: 'NVS', tier: 2, budget: 75000 },
+  { name: 'Aether Dominion', code: 'ATH', tier: 2, budget: 82000 },
+  { name: 'Titan Protocol', code: 'TTN', tier: 1, budget: 180000 },
 ];
 
-const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
+const STAFF_NAMES = [
+  'Budi Santoso',
+  'Haruto Sato',
+  'Elena Vance',
+  'Marcus Chen',
+  'Dimas Wijaya',
+  'Claire Park',
+];
+const STAFF_TRAITS: readonly StaffTrait[] = [
+  'CALM_UNDER_PRESSURE',
+  'DISCIPLINARIAN',
+  'MEDIA_SAVVY',
+  'YOUTH_DEVELOPER',
+  'BUDGET_HAWK',
+];
 
-function defaultDelegation(): DivisionDelegationConfig {
+function createDefaultDelegation(): DivisionDelegationConfig {
   return {
     trainingSchedule: 'PLAYER',
     scrimBooking: 'PLAYER',
@@ -57,234 +57,250 @@ function defaultDelegation(): DivisionDelegationConfig {
   };
 }
 
-export function createNewGame(mode: GameMode, orgName: string, division: DivisionId): WorldState {
-  const seedArray = new Uint32Array(1);
-  crypto.getRandomValues(seedArray);
-  const worldSeed = (seedArray[0] ?? 1) >>> 0;
-  const prngState = { worldSeed, callCount: 0 };
-  const prng = new Prng(prngState);
-
-  const usedNames = new Set<string>();
-  const randomName = (): string => {
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const name = `${prng.pick(FIRST_NAMES)} ${prng.pick(LAST_NAMES)}`;
-      if (!usedNames.has(name)) {
-        usedNames.add(name);
-        return name;
-      }
+function generateDivisionMeta(): Record<DivisionId, DivisionMetaState> {
+  const result = {} as Record<DivisionId, DivisionMetaState>;
+  for (const divId of Object.keys(DIVISION_REGISTRY) as DivisionId[]) {
+    const mod = DIVISION_REGISTRY[divId];
+    const modifiers: Record<string, number> = {};
+    for (const tactic of mod.tactics) {
+      modifiers[tactic] = 1.0;
     }
-    const name = `${prng.pick(FIRST_NAMES)} ${prng.pick(LAST_NAMES)} ${prng.nextInt(2, 99)}`;
-    usedNames.add(name);
-    return name;
-  };
+    result[divId] = {
+      divisionId: divId,
+      activePatch: 'v1.0',
+      metaModifiers: modifiers,
+      activeLeagues: [`lg_${divId}_t3`, `lg_${divId}_t2`, `lg_${divId}_t1`],
+      lastPatchSeason: 1,
+    };
+  }
+  return result;
+}
 
-  let playerSeq = 0;
+export function createNewGameWorldState(options: NewGameOptions): WorldState {
+  const prngState = createInitialPrngState();
+  const rng = new SeededRng(prngState);
+  const nowIso = new Date().toISOString();
+  const saveId = `save_${Date.now()}_${rng.nextInt(1000, 9999)}`;
+
+  const organizations: Record<OrgId, OrganizationEntity> = {};
   const players: Record<string, PlayerEntity> = {};
-  const createPlayer = (div: DivisionId, role: string, tier: ProgressionTier, orgId: string): PlayerEntity => {
-    const [lo, hi] = STAT_RANGE[tier] ?? [45, 65];
-    const stat = (): number => prng.nextInt(lo, hi);
-    const stats = {
-      mechanics: stat(), macro: stat(), composure: stat(), synergy: stat(), consistency: stat(),
-    };
-    const avg = (stats.mechanics + stats.macro + stats.composure + stats.synergy + stats.consistency) / 5;
-    playerSeq += 1;
-    const player: PlayerEntity = {
-      id: `player-${playerSeq}`,
-      name: randomName(),
-      age: prng.nextInt(17, 30),
-      peakAgeRange: [prng.nextInt(21, 24), prng.nextInt(26, 30)],
-      division: div,
-      role,
-      orgId,
-      weeklySalary: clamp(Math.round((avg - 35) * 45), 300, 3000),
-      contractWeeksLeft: prng.nextInt(14, 56),
-      stats,
-      potential: clamp(Math.round(avg + prng.nextInt(0, 15)), Math.ceil(avg), 99),
-      stamina: prng.nextInt(80, 100),
-      morale: prng.nextInt(60, 85),
-      reputation: clamp(Math.round(avg + prng.nextInt(-10, 10)), 1, 100),
-      isRetired: false,
-      traits: [],
-    };
-    players[player.id] = player;
-    return player;
-  };
+  const staff: Record<string, StaffEntity> = {};
+  const leagues: Record<LeagueId, LeagueEntity> = {};
+  const divisionMeta = generateDivisionMeta();
 
-  let orgSeq = 0;
-  const organizations: Record<string, OrganizationEntity> = {};
-  const createOrg = (
-    name: string, tier: ProgressionTier, divisions: DivisionId[], budget: number, isUser: boolean,
-  ): OrganizationEntity => {
-    orgSeq += 1;
-    const id = isUser ? 'org-user' : `org-ai-${orgSeq}`;
-    const org: OrganizationEntity = {
-      id,
-      name,
-      shortCode: name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'ORG',
-      tier,
-      budget,
-      brandReputation: isUser ? 30 : tier === 1 ? prng.nextInt(70, 90) : tier === 2 ? prng.nextInt(45, 65) : prng.nextInt(20, 40),
-      activeDivisions: [...divisions],
+  const userOrgId: OrgId = 'org_user';
+  const userOrg: OrganizationEntity = {
+    id: userOrgId,
+    name: options.customOrgName?.trim() || 'Apex Vanguard',
+    shortCode: (options.customOrgCode?.trim() || 'APX').toUpperCase().slice(0, 4),
+    tier: 3,
+    budget: 35000,
+    brandReputation: 25,
+    activeDivisions: [options.startingDivision],
+    rosters: { [options.startingDivision]: [] },
+    staffIds: [],
+    delegation: { [options.startingDivision]: createDefaultDelegation() },
+    facilities: {
+      gamingHouseLevel: 1,
+      analystLabLevel: 1,
+      psychologistLevel: 0,
+      mediaStudioLevel: 0,
+    },
+    sponsors: [
+      {
+        id: 'sp_starter_01',
+        name: 'Local Gear Co.',
+        weeklyPayout: 3200,
+        weeksRemaining: 14,
+        minReputationRequired: 10,
+      },
+    ],
+    rivalRelations: {},
+  };
+  organizations[userOrgId] = userOrg;
+
+  const allDivs = Object.keys(DIVISION_REGISTRY) as DivisionId[];
+  AI_ORGS.forEach((template, idx) => {
+    const orgId: OrgId = `org_ai_${idx + 1}`;
+    const activeDivs: DivisionId[] =
+      template.tier === 1
+        ? allDivs
+        : template.tier === 2
+          ? [options.startingDivision, allDivs.find((d) => d !== options.startingDivision) ?? 'fps']
+          : [options.startingDivision];
+
+    organizations[orgId] = {
+      id: orgId,
+      name: template.name,
+      shortCode: template.code,
+      tier: template.tier,
+      budget: template.budget,
+      brandReputation: template.tier === 1 ? 80 : template.tier === 2 ? 52 : 24,
+      activeDivisions: activeDivs,
       rosters: {},
       staffIds: [],
       delegation: {},
       facilities: {
-        gamingHouseLevel: isUser ? 1 : clamp(4 - tier, 1, 3),
-        analystLabLevel: isUser ? 1 : clamp(4 - tier, 1, 3),
-        psychologistLevel: isUser ? 1 : clamp(4 - tier, 1, 3),
-        mediaStudioLevel: isUser ? 1 : clamp(4 - tier, 1, 3),
+        gamingHouseLevel: template.tier === 1 ? 3 : template.tier === 2 ? 2 : 1,
+        analystLabLevel: template.tier === 1 ? 3 : 1,
+        psychologistLevel: template.tier === 1 ? 2 : 0,
+        mediaStudioLevel: template.tier === 1 ? 2 : 1,
       },
-      sponsors: isUser
-        ? [{ id: 'sponsor-awal', name: 'Kopi Nusantara', weeklyPayout: 2500, weeksRemaining: 14, minReputationRequired: 0 }]
-        : [{
-            id: `sponsor-${id}`,
-            name: prng.pick(['Bank Artha', 'TelkoNusa', 'EnergiVolt', 'MieSedaap Esports', 'GadgetHub']),
-            weeklyPayout: tier === 1 ? 6000 : tier === 2 ? 2500 : 700,
-            weeksRemaining: prng.nextInt(10, 28),
-            minReputationRequired: 0,
-          }],
+      sponsors: [
+        {
+          id: `sp_${orgId}_1`,
+          name: `${template.code} Partner`,
+          weeklyPayout: template.tier === 1 ? 14000 : template.tier === 2 ? 7500 : 3000,
+          weeksRemaining: 14,
+          minReputationRequired: 10,
+        },
+      ],
       rivalRelations: {},
     };
-    for (const div of divisions) {
-      org.rosters[div] = DIVISIONS[div].roles.map((role) => createPlayer(div, role, tier, id).id);
-      org.delegation[div] = defaultDelegation();
+  });
+
+  // Generate procedural roster with unique names, nationalities, stats & potential for ALL orgs
+  let controlledPlayerId: string | null = null;
+  let playerCounter = 1;
+
+  for (const org of Object.values(organizations)) {
+    for (const divId of org.activeDivisions) {
+      const mod = DIVISION_REGISTRY[divId];
+      const rosterIds: string[] = [];
+
+      mod.roles.forEach((role, roleIdx) => {
+        const isUserAvatar =
+          options.mode === 'PLAYER_CAREER' &&
+          org.id === userOrgId &&
+          divId === options.startingDivision &&
+          ((options.customPlayerRole && role === options.customPlayerRole) ||
+            (!options.customPlayerRole && roleIdx === 0));
+
+        const pId = isUserAvatar ? 'plr_user_main' : `plr_${playerCounter++}`;
+        const entity = generateProceduralPlayer({
+          id: pId,
+          division: divId,
+          role,
+          orgId: org.id,
+          tier: org.tier,
+          rng,
+          overrideName: isUserAvatar ? options.customPlayerName : undefined,
+          isUserWonderkid: isUserAvatar,
+        });
+
+        if (isUserAvatar) {
+          controlledPlayerId = pId;
+        }
+
+        players[pId] = entity;
+        rosterIds.push(pId);
+      });
+
+      org.rosters[divId] = rosterIds;
     }
-    organizations[id] = org;
-    return org;
-  };
-
-  // Organisasi user: Tier 3 Amateur, budget 35000, satu divisi pilihan.
-  const userOrg = createOrg(orgName.trim() || 'Garuda Muda', 3, [division], 35000, true);
-
-  // 11 organisasi AI tersebar tier 1-3, masing-masing 1-3 divisi.
-  for (const def of AI_ORG_DEFS) {
-    const shuffled = [...ALL_DIVISIONS].sort(() => prng.next() - 0.5);
-    const count = prng.nextInt(1, 3);
-    createOrg(def.name, def.tier, shuffled.slice(0, count), AI_BUDGET[def.tier] ?? 30000, false);
   }
 
-  // Genapkan tiap kombinasi (divisi, tier): minimal 4 organisasi dan jumlahnya genap.
-  let extraIdx = 0;
-  const orgsInCombo = (div: DivisionId, tier: ProgressionTier): OrganizationEntity[] =>
-    Object.values(organizations).filter((o) => o.tier === tier && o.activeDivisions.includes(div));
-  for (const tier of [1, 2, 3] as ProgressionTier[]) {
-    for (const div of ALL_DIVISIONS) {
-      let combo = orgsInCombo(div, tier);
-      while (combo.length < 4 || combo.length % 2 !== 0) {
-        const name = EXTRA_ORG_NAMES[extraIdx % EXTRA_ORG_NAMES.length] as string;
-        extraIdx += 1;
-        createOrg(`${name} ${extraIdx > EXTRA_ORG_NAMES.length ? extraIdx : ''}`.trim(), tier, [div], AI_BUDGET[tier] ?? 30000, false);
-        combo = orgsInCombo(div, tier);
-      }
+  // Generate 15 procedural Free Agents (5 per division) so bursa transfer & scouting hidup sejak Week 1
+  for (const divId of allDivs) {
+    const mod = DIVISION_REGISTRY[divId];
+    for (let i = 0; i < 5; i += 1) {
+      const faId = `plr_fa_${divId}_${i + 1}`;
+      const tier: ProgressionTier = i === 0 ? 2 : 3;
+      players[faId] = generateProceduralPlayer({
+        id: faId,
+        division: divId,
+        role: mod.roles[i % mod.roles.length],
+        orgId: null,
+        tier,
+        rng,
+      });
     }
   }
 
-  // 6 asisten manajer free agent.
-  const staff: Record<string, StaffEntity> = {};
-  for (let i = 1; i <= 6; i++) {
-    const traits: StaffTrait[] = [];
-    const traitCount = prng.nextInt(0, 2);
-    for (let t = 0; t < traitCount; t++) {
-      const trait = prng.pick(STAFF_TRAITS);
-      if (!traits.includes(trait)) traits.push(trait);
-    }
-    const member: StaffEntity = {
-      id: `staff-${i}`,
-      name: randomName(),
-      age: prng.nextInt(26, 45),
+  // Bursa Asisten Manajer
+  STAFF_NAMES.forEach((name, idx) => {
+    const specialty: DivisionId | 'GENERALIST' =
+      idx < allDivs.length ? allDivs[idx] : 'GENERALIST';
+    const stfId = `stf_mkt_${idx + 1}`;
+
+    staff[stfId] = {
+      id: stfId,
+      name,
+      age: rng.nextInt(25, 38),
       role: 'ASSISTANT_MANAGER',
       orgId: null,
       assignedDivision: null,
-      specialty: prng.pick([...ALL_DIVISIONS, 'GENERALIST'] as const),
-      weeklySalary: prng.nextInt(300, 900),
+      specialty,
+      weeklySalary: rng.nextInt(750, 1650),
       contractWeeksLeft: 0,
       stats: {
-        administration: prng.nextInt(6, 16),
-        manManagement: prng.nextInt(6, 16),
-        tacticalExecution: prng.nextInt(6, 16),
+        administration: rng.nextInt(9, 17),
+        manManagement: rng.nextInt(9, 17),
+        tacticalExecution: rng.nextInt(8, 16),
       },
-      traits,
+      traits: [rng.pick(STAFF_TRAITS) ?? 'CALM_UNDER_PRESSURE'],
     };
-    staff[member.id] = member;
-  }
+  });
 
-  // Liga untuk tiap kombinasi divisi x tier 1..3.
-  const leagues: Record<string, LeagueEntity> = {};
-  for (const tier of [1, 2, 3] as ProgressionTier[]) {
-    for (const div of ALL_DIVISIONS) {
-      const participants = orgsInCombo(div, tier).map((o) => o.id);
-      const league: LeagueEntity = {
-        id: `league-${div}-t${tier}`,
-        name: `Liga ${DIVISIONS[div].displayName} ${TIER_NAMES[tier]}`,
-        division: div,
+  // Bentuk Liga
+  for (const divId of allDivs) {
+    for (const tier of [3, 2, 1] as const) {
+      const leagueId: LeagueId = `lg_${divId}_t${tier}`;
+      const participants = Object.values(organizations)
+        .filter((o) => o.tier === tier && o.activeDivisions.includes(divId))
+        .map((o) => o.id);
+
+      const standings: LeagueEntity['standings'] = {};
+      for (const orgId of participants) {
+        standings[orgId] = { wins: 0, losses: 0, points: 0 };
+      }
+
+      leagues[leagueId] = {
+        id: leagueId,
+        name: `${DIVISION_REGISTRY[divId].displayName} Tier ${tier} Circuit`,
+        division: divId,
         tier,
         participatingOrgs: participants,
-        standings: Object.fromEntries(participants.map((id) => [id, { wins: 0, losses: 0, points: 0 }])),
-        fixtures: [],
-        championOrgId: null,
+        standings,
+        schedule: [],
       };
-      generateFixtures(league);
-      leagues[league.id] = league;
     }
   }
 
-  const divisionMeta = Object.fromEntries(
-    ALL_DIVISIONS.map((div) => [
-      div,
-      {
-        divisionId: div,
-        activePatch: 'Patch 1.0',
-        metaModifiers: Object.fromEntries(DIVISIONS[div].tactics.map((t) => [t, 1])),
-        activeLeagues: Object.values(leagues).filter((l) => l.division === div).map((l) => l.id),
-        lastPatchSeason: 1,
-      },
-    ]),
-  ) as WorldState['divisionMeta'];
-
-  // Player Career: pemain bintang roster user jadi karaktermu.
-  let controlledPlayerId: string | null = null;
-  if (mode === 'PLAYER_CAREER') {
-    const rosterIds = userOrg.rosters[division] ?? [];
-    let best: PlayerEntity | null = null;
-    let bestAvg = -1;
-    for (const id of rosterIds) {
-      const p = players[id];
-      if (!p) continue;
-      const avg = (p.stats.mechanics + p.stats.macro + p.stats.composure + p.stats.synergy + p.stats.consistency) / 5;
-      if (avg > bestAvg) { bestAvg = avg; best = p; }
-    }
-    if (best) {
-      best.potential = clamp(best.potential + 10, Math.ceil(bestAvg), 99);
-      controlledPlayerId = best.id;
-    }
-  }
-
-  const nowIso = new Date().toISOString();
   const state: WorldState = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     saveMeta: {
-      saveId: `save-${worldSeed}`,
-      saveName: `${userOrg.name} — Musim 1`,
+      saveId,
+      saveName: options.saveName.trim() || `${userOrg.name} Save`,
       createdAtIso: nowIso,
       updatedAtIso: nowIso,
     },
     prng: prngState,
-    date: { season: 1, week: 1, phase: 'REGULAR' },
-    activeMode: mode,
+    date: {
+      season: 1,
+      week: 1,
+      phase: 'REGULAR',
+    },
+    activeMode: options.mode,
     controlledPlayerId,
-    controlledOrgId: userOrg.id,
+    controlledOrgId: userOrgId,
     organizations,
     players,
     staff,
     leagues,
     divisionMeta,
+    board: createInitialBoardState(userOrg.tier, 1),
+    playerCareer: createInitialPlayerCareerState(),
+    careerHistory: createInitialCareerHistoryState(),
     mia: {
       playerProfile: {
-        riskAppetite: 50,
-        commercialFocus: 50,
-        discipline: 50,
-        delegationTrust: 50,
-        preferredStyleByDiv: {},
+        riskAppetite: 0.5,
+        commercialFocus: 0.5,
+        discipline: 0.5,
+        delegationTrust: 0.5,
+        preferredStyleByDiv: {
+          [options.startingDivision]: DIVISION_REGISTRY[options.startingDivision].tactics[0],
+        },
         burnoutIncidents: 0,
         recentWinRateByDiv: {},
       },
@@ -297,25 +313,12 @@ export function createNewGame(mode: GameMode, orgName: string, division: Divisio
       eventCooldowns: {},
       completedUniqueEvents: [],
       activeFlags: [],
-      patchNotes: ['Patch 1.0: meta awal seimbang, semua taktik setara.'],
     },
     pendingEvent: null,
     weeklyDelegationLogs: [],
-    board: { ceoTrust: 70, graceWeeksLeft: 8, ultimatum: null, seasonWins: 0, seasonMatches: 0, fired: false },
-    jobOffers: [],
-    playerCareer: {
-      energySlots: 5,
-      allocation: { mechanicsTraining: 2, vodReview: 1, streaming: 1, rest: 1 },
-      personalBrand: 10,
-      weeklyIncome: 0,
-    },
-    history: { seasons: [], totalPrizeMoney: 0, trophies: [] },
-    lastSeasonSummary: null,
-    log: [
-      mode === 'PLAYER_CAREER'
-        ? `Karier dimulai di ${userOrg.name} (Tier 3 Amateur, divisi ${DIVISIONS[division].displayName}). MIA aktif memantau progresmu.`
-        : `Kamu resmi menjadi manajer ${userOrg.name} (Tier 3 Amateur, divisi ${DIVISIONS[division].displayName}). CEO memberi masa tenggang 8 minggu. MIA aktif sebagai analis pribadimu.`,
-    ],
   };
+
+  resetAndGenerateSeasonSchedules(state);
+  evaluateMiaBriefing(state);
   return state;
 }

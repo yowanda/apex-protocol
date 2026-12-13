@@ -1,139 +1,217 @@
-// APEX PROTOCOL — CEO / Board confidence (Manager Career)
-import type { JobOffer, OrganizationEntity, ProgressionTier, WorldState } from '../types';
-import { Prng } from './prng';
+import { clamp } from '../divisions/helpers';
+import { getAbsoluteWeek } from '../mia/eventDirector';
+import { BoardConfidenceState, BoardUltimatum, ManagerJobOffer } from '../types/board';
+import { OrgId, ProgressionTier } from '../types/core';
+import { WorldState } from '../types/worldState';
+import { SeededRng } from './prng';
 
-const WIN_RATE_TARGET: Record<ProgressionTier, number> = {
-  3: 0.35, // Amateur
-  2: 0.45, // Regional
-  1: 0.55, // Global
-  4: 0.65, // Legacy
-};
-
-const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
-
-function controlledOrg(state: WorldState): OrganizationEntity | null {
-  if (!state.controlledOrgId) return null;
-  return state.organizations[state.controlledOrgId] ?? null;
+export interface BoardEvaluationResult {
+  trustDelta: number;
+  ultimatumIssued: BoardUltimatum | null;
+  ultimatumPassed: boolean;
+  wasFired: boolean;
+  summaryMessage?: string;
 }
 
-function averageMorale(state: WorldState, org: OrganizationEntity): number {
-  const ids = Object.values(org.rosters).flatMap((r) => r ?? []);
-  if (ids.length === 0) return 60;
-  const total = ids.reduce((sum, id) => sum + (state.players[id]?.morale ?? 60), 0);
-  return total / ids.length;
-}
-
-export function generateJobOffers(state: WorldState, prng: Prng): JobOffer[] {
-  const org = controlledOrg(state);
-  const userTier: ProgressionTier = org?.tier ?? 3;
-  // Tier sama atau lebih rendah = angka tier >= tier user (1 Global tertinggi, 4 Legacy di atasnya).
-  const candidates = Object.values(state.organizations).filter(
-    (o) => o.id !== state.controlledOrgId && (userTier === 4 || o.tier >= userTier),
-  );
-  const pool = [...candidates];
-  const offers: JobOffer[] = [];
-  const count = Math.min(pool.length, 2 + prng.nextInt(0, 1)); // 2-3 tawaran
-  for (let i = 0; i < count; i++) {
-    const idx = prng.nextInt(0, pool.length - 1);
-    const target = pool.splice(idx, 1)[0];
-    if (!target) break;
-    offers.push({
-      id: `offer-${target.id}-${state.date.season}-${state.date.week}-${i}`,
-      orgId: target.id,
-      orgName: target.name,
-      tier: target.tier,
-      budget: target.budget,
-      message: `${target.name} menawarkan kursi manajer dengan budget ${target.budget.toLocaleString('id-ID')}. Mereka butuh sosok yang bisa membalikkan keadaan.`,
-    });
+export function getExpectedWinRateByTier(tier: ProgressionTier): number {
+  switch (tier) {
+    case 3: return 0.35;
+    case 2: return 0.45;
+    case 1: return 0.55;
+    case 4: return 0.65;
   }
-  return offers;
 }
 
-export function acceptJobOffer(state: WorldState, offerId: string): void {
-  const offer = state.jobOffers.find((o) => o.id === offerId);
-  if (!offer || !state.organizations[offer.orgId]) return;
-  state.controlledOrgId = offer.orgId;
-  state.board = {
-    ceoTrust: 60,
-    graceWeeksLeft: 8,
-    ultimatum: null,
-    seasonWins: 0,
-    seasonMatches: 0,
-    fired: false,
+export function createInitialBoardState(
+  tier: ProgressionTier,
+  currentAbsWeek = 1
+): BoardConfidenceState {
+  return {
+    ceoTrust: 70,
+    managerReputation: 40,
+    gracePeriodUntilAbsWeek: currentAbsWeek + 8,
+    targetWinRate: getExpectedWinRateByTier(tier),
+    bankruptcyStreakWeeks: 0,
+    activeUltimatum: null,
+    isUnemployed: false,
+    availableJobOffers: [],
+    careerSackCount: 0,
   };
-  state.jobOffers = [];
-  state.log.push(`Kamu menerima tawaran ${offer.orgName}. CEO memberi masa tenggang 8 minggu untuk membuktikan diri.`);
 }
 
-export function evaluateBoard(state: WorldState, lastMatchWon: boolean | null): string[] {
-  const messages: string[] = [];
-  if (state.activeMode !== 'MANAGER_CAREER') return messages;
-  const org = controlledOrg(state);
-  if (!org) return messages;
-  const board = state.board;
-  if (board.fired) return messages;
+export function recordMatchForBoardUltimatum(state: WorldState, didWin: boolean): void {
+  const ultimatum = state.board.activeUltimatum;
+  if (!ultimatum || state.activeMode !== 'MANAGER_CAREER') return;
 
-  // --- Ultimatum berjalan: hitung hasil match terakhir ---
-  if (board.ultimatum && lastMatchWon !== null) {
-    board.ultimatum.matchesLeft -= 1;
-    if (lastMatchWon) board.ultimatum.winsSoFar += 1;
-    const u = board.ultimatum;
-    if (u.winsSoFar >= u.winsNeeded) {
-      board.ultimatum = null;
-      board.ceoTrust = Math.max(board.ceoTrust, 45);
-      messages.push('Ultimatum CEO terpenuhi! Kepercayaan dewan pulih, posisimu aman untuk saat ini.');
-    } else if (u.matchesLeft <= 0 || u.winsSoFar + u.matchesLeft < u.winsNeeded) {
-      board.ultimatum = null;
-      board.fired = true;
-      state.jobOffers = generateJobOffers(state, new Prng(state.prng));
-      messages.push(
-        `Ultimatum gagal. CEO ${org.name} resmi memecatmu. ${state.jobOffers.length} organisasi lain mengirim tawaran kerja.`,
-      );
-      return messages;
-    } else {
-      messages.push(
-        `Ultimatum CEO: butuh ${u.winsNeeded - u.winsSoFar} kemenangan lagi dari ${u.matchesLeft} match tersisa.`,
-      );
+  ultimatum.matchesRemaining = Math.max(0, ultimatum.matchesRemaining - 1);
+  if (didWin) {
+    ultimatum.winsAchieved += 1;
+  }
+}
+
+function generateRecoveryJobOffers(
+  state: WorldState,
+  formerOrgId: OrgId,
+  rng: SeededRng
+): ManagerJobOffer[] {
+  const candidates = Object.values(state.organizations).filter((o) => o.id !== formerOrgId);
+  const pool = [...candidates].sort(() => rng.next() - 0.5).slice(0, 3);
+
+  return pool.map((org) => ({
+    offerId: `job_${state.date.season}_${state.date.week}_${org.id}`,
+    orgId: org.id,
+    orgName: org.name,
+    tier: org.tier,
+    weeklySalary: Math.max(600, Math.round(state.board.managerReputation * 25)),
+    startingBudget: org.budget,
+    expectedWinRate: getExpectedWinRateByTier(org.tier),
+    reason:
+      org.tier === 3
+        ? 'Mencari manajer berpengalaman untuk membangun fondasi dari Tier 3.'
+        : 'Membutuhkan perombakan taktik segera setelah hasil kurang stabil.',
+  }));
+}
+
+export function acceptManagerJobOffer(state: WorldState, offerId: string): boolean {
+  const offer = state.board.availableJobOffers.find((o) => o.offerId === offerId);
+  if (!offer) return false;
+
+  const absWeek = getAbsoluteWeek(state.date);
+  state.controlledOrgId = offer.orgId;
+  state.board.isUnemployed = false;
+  state.board.ceoTrust = 65;
+  state.board.targetWinRate = offer.expectedWinRate;
+  state.board.gracePeriodUntilAbsWeek = absWeek + 8;
+  state.board.bankruptcyStreakWeeks = 0;
+  state.board.activeUltimatum = null;
+  state.board.availableJobOffers = [];
+  return true;
+}
+
+export function evaluateWeeklyBoardConfidence(
+  state: WorldState,
+  rng: SeededRng
+): BoardEvaluationResult {
+  const emptyResult: BoardEvaluationResult = {
+    trustDelta: 0,
+    ultimatumIssued: null,
+    ultimatumPassed: false,
+    wasFired: false,
+  };
+
+  if (state.activeMode !== 'MANAGER_CAREER' || state.board.isUnemployed || !state.controlledOrgId) {
+    return emptyResult;
+  }
+
+  const org = state.organizations[state.controlledOrgId];
+  if (!org) return emptyResult;
+
+  const board = state.board;
+  const absWeek = getAbsoluteWeek(state.date);
+  const inGracePeriod = absWeek < board.gracePeriodUntilAbsWeek;
+  board.targetWinRate = getExpectedWinRateByTier(org.tier);
+
+  let delta = 0;
+
+  const winRates = org.activeDivisions
+    .map((div) => state.mia.playerProfile.recentWinRateByDiv[div])
+    .filter((v): v is number => v !== undefined);
+
+  if (winRates.length > 0) {
+    const avgWinRate = winRates.reduce((sum, v) => sum + v, 0) / winRates.length;
+    const gap = avgWinRate - board.targetWinRate;
+
+    if (gap >= 0.12) delta += 3;
+    else if (gap >= 0) delta += 1;
+    else if (gap <= -0.2) delta -= 5;
+    else if (gap <= -0.1) delta -= 2;
+  }
+
+  if (org.budget < -10000) {
+    board.bankruptcyStreakWeeks += 1;
+    if (board.bankruptcyStreakWeeks >= 3) {
+      delta -= 4;
+    }
+  } else {
+    board.bankruptcyStreakWeeks = 0;
+    if (org.budget > 25000) delta += 1;
+  }
+
+  const rosterIds = Object.values(org.rosters).flat().filter((id): id is string => Boolean(id));
+  const roster = rosterIds.map((id) => state.players[id]).filter(Boolean);
+  if (roster.length > 0) {
+    const avgMorale = roster.reduce((sum, p) => sum + p.morale, 0) / roster.length;
+    if (avgMorale < 35) delta -= 2;
+  }
+
+  const minTrustFloor = inGracePeriod ? 40 : 0;
+  const nextTrust = clamp(board.ceoTrust + delta, minTrustFloor, 100);
+  const actualDelta = nextTrust - board.ceoTrust;
+  board.ceoTrust = nextTrust;
+
+  if (board.activeUltimatum) {
+    const ult = board.activeUltimatum;
+
+    if (ult.winsAchieved >= ult.winsRequired) {
+      board.activeUltimatum = null;
+      board.ceoTrust = clamp(board.ceoTrust + 18, 0, 100);
+      return {
+        trustDelta: actualDelta + 18,
+        ultimatumIssued: null,
+        ultimatumPassed: true,
+        wasFired: false,
+        summaryMessage: 'CEO puas dengan responsmu! Ultimatum dicabut dan kepercayaan pulih.',
+      };
+    }
+
+    if (ult.matchesRemaining === 0 && ult.winsAchieved < ult.winsRequired) {
+      const formerOrgId = org.id;
+      board.activeUltimatum = null;
+      board.isUnemployed = true;
+      board.careerSackCount += 1;
+      board.managerReputation = clamp(board.managerReputation - 10, 5, 100);
+      board.availableJobOffers = generateRecoveryJobOffers(state, formerOrgId, rng);
+      state.controlledOrgId = null;
+
+      return {
+        trustDelta: actualDelta,
+        ultimatumIssued: null,
+        ultimatumPassed: false,
+        wasFired: true,
+        summaryMessage: `CEO ${org.name} resmi memutus kontrakmu setelah gagal memenuhi target ultimatum. ${board.availableJobOffers.length} tawaran kerja baru telah masuk.`,
+      };
     }
   }
 
-  // --- Skor kepercayaan ---
-  const target = WIN_RATE_TARGET[org.tier];
-  let performanceScore = 55;
-  if (board.seasonMatches > 0) {
-    const winRate = board.seasonWins / board.seasonMatches;
-    performanceScore = clamp(50 + (winRate - target) * 220, 0, 100);
-  }
-  const budgetScore = org.budget < 0 ? 8 : clamp(50 + org.budget / 1200, 50, 92);
-  const moraleScore = clamp(averageMorale(state, org), 0, 100);
-  const score = performanceScore * 0.6 + budgetScore * 0.2 + moraleScore * 0.2;
+  if (!inGracePeriod && !board.activeUltimatum && board.ceoTrust <= 25) {
+    const ultimatum: BoardUltimatum = {
+      id: `ult_s${state.date.season}_w${state.date.week}`,
+      reason:
+        board.bankruptcyStreakWeeks >= 3
+          ? 'Defisit kas berkepanjangan dan performa tim di bawah target.'
+          : `Win rate tim jauh di bawah ekspektasi CEO (${Math.round(board.targetWinRate * 100)}%).`,
+      matchesRemaining: 4,
+      winsRequired: 2,
+      winsAchieved: 0,
+      issuedAtSeason: state.date.season,
+      issuedAtWeek: state.date.week,
+    };
+    board.activeUltimatum = ultimatum;
 
-  let delta = clamp((score - board.ceoTrust) * 0.25, -6, 6);
-  if (lastMatchWon === true) delta += 1.5;
-  if (lastMatchWon === false) delta -= 1.5;
-  board.ceoTrust = clamp(board.ceoTrust + delta, 0, 100);
-
-  // --- Masa tenggang: kepercayaan tidak jatuh di bawah 40 ---
-  if (board.graceWeeksLeft > 0) {
-    board.graceWeeksLeft -= 1;
-    if (board.ceoTrust < 40) board.ceoTrust = 40;
-  }
-
-  board.ceoTrust = Math.round(board.ceoTrust * 10) / 10;
-
-  // --- Peringatan & ultimatum baru ---
-  if (!board.ultimatum && board.graceWeeksLeft <= 0 && board.ceoTrust <= 25) {
-    board.ultimatum = { winsNeeded: 2, matchesLeft: 4, winsSoFar: 0 };
-    messages.push(
-      `ULTIMATUM CEO: kepercayaan tinggal ${board.ceoTrust}. Menangkan minimal 2 dari 4 match berikutnya atau kamu dipecat.`,
-    );
-  } else if (board.ceoTrust < 45) {
-    const winRateText =
-      board.seasonMatches > 0
-        ? `Win rate musim ini ${Math.round((board.seasonWins / board.seasonMatches) * 100)}% (target ${Math.round(target * 100)}%).`
-        : 'Belum ada match musim ini.';
-    messages.push(`Peringatan dewan: kepercayaan CEO ${board.ceoTrust}. ${winRateText} Perbaiki hasil sebelum terlambat.`);
+    return {
+      trustDelta: actualDelta,
+      ultimatumIssued: ultimatum,
+      ultimatumPassed: false,
+      wasFired: false,
+      summaryMessage:
+        'PERINGATAN CEO: Kamu masuk masa percobaan. Menangkan minimal 2 dari 4 pertandingan berikutnya.',
+    };
   }
 
-  return messages;
+  return {
+    trustDelta: actualDelta,
+    ultimatumIssued: null,
+    ultimatumPassed: false,
+    wasFired: false,
+  };
 }

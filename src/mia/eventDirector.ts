@@ -1,242 +1,314 @@
-// MIA Contextual Event Director — roll event mingguan kontekstual + terapkan pilihan
-import { EVENT_PACK } from '../data/events';
-import { Prng } from '../core/prng';
-import type {
-  DivisionId, HydratedEventInstance, OrganizationEntity, PlayerEntity,
-  ProgressionTier, RandomEventTemplate, SlotResolverType, WorldState,
-} from '../types';
+import { SeededRng } from '../core/prng';
+import { DIVISION_REGISTRY } from '../divisions';
+import { clamp } from '../divisions/helpers';
+import { GameDate, ProgressionTier } from '../types/core';
+import {
+  HydratedEventInstance,
+  RandomEventTemplate,
+  SlotResolverType,
+} from '../types/event';
+import { WorldState } from '../types/worldState';
 
-const DIVISION_NAMES: Record<DivisionId, string> = {
-  moba: 'MOBA', fps: 'Tactical FPS', battle_royale: 'Battle Royale',
-};
+const WEEKS_PER_SEASON = 14;
 
-export function absoluteWeek(state: WorldState): number {
-  return (state.date.season - 1) * 14 + state.date.week;
-}
-
-function userOrg(state: WorldState): OrganizationEntity | null {
-  return state.controlledOrgId ? state.organizations[state.controlledOrgId] ?? null : null;
-}
-
-function userRoster(state: WorldState, org: OrganizationEntity | null): PlayerEntity[] {
-  if (!org) return [];
-  const ids = new Set<string>();
-  for (const div of org.activeDivisions) for (const id of org.rosters[div] ?? []) ids.add(id);
-  if (state.controlledPlayerId) ids.add(state.controlledPlayerId);
-  return [...ids].map((id) => state.players[id]).filter((p): p is PlayerEntity => !!p && !p.isRetired);
+export function getAbsoluteWeek(date: GameDate): number {
+  return (date.season - 1) * WEEKS_PER_SEASON + date.week;
 }
 
 function tierRank(tier: ProgressionTier): number {
-  return tier === 4 ? 4 : 4 - tier; // Legacy 4 > Global 1 > Regional 2 > Amateur 3
+  // 3=Amateur(1), 2=Regional(2), 1=Global(3), 4=Legacy(4)
+  if (tier === 3) return 1;
+  if (tier === 2) return 2;
+  if (tier === 1) return 3;
+  return 4;
 }
 
-function conditionsMet(state: WorldState, org: OrganizationEntity | null,
-  roster: PlayerEntity[], tpl: RandomEventTemplate): boolean {
-  const c = tpl.conditions;
-  if (org) {
-    if (c.minTier !== undefined && tierRank(org.tier) < tierRank(c.minTier)) return false;
-    if (c.maxTier !== undefined && tierRank(org.tier) > tierRank(c.maxTier)) return false;
-    if (c.minDivisions !== undefined && org.activeDivisions.length < c.minDivisions) return false;
-    if (c.minOrgReputation !== undefined && org.brandReputation < c.minOrgReputation) return false;
-  } else if (c.minDivisions !== undefined || c.minOrgReputation !== undefined) return false;
-  if (c.maxStaminaBelow !== undefined) {
-    if (roster.length === 0) return false;
-    if (Math.min(...roster.map((p) => p.stamina)) >= c.maxStaminaBelow) return false;
-  }
-  const flags = new Set(state.mia.activeFlags.map((f) => f.flag));
-  if (c.requiredFlags?.some((f) => !flags.has(f))) return false;
-  if (c.excludedFlags?.some((f) => flags.has(f))) return false;
-  return true;
-}
+function resolveSlotValue(
+  slotType: SlotResolverType,
+  state: WorldState,
+  rng: SeededRng
+): string | number {
+  const org = state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
+  const roster = org
+    ? Object.values(org.rosters)
+        .flat()
+        .map((id) => (id ? state.players[id] : undefined))
+        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired)
+    : [];
 
-function dynamicConditionMet(state: WorldState, org: OrganizationEntity | null,
-  roster: PlayerEntity[], condition: string): boolean {
-  switch (condition) {
-    case 'BUDGET_LOW': return !!org && org.budget < 10000;
-    case 'MORALE_LOW':
-      return roster.length > 0 && roster.reduce((s, p) => s + p.morale, 0) / roster.length < 45;
-    case 'WIN_STREAK': case 'LOSS_STREAK': {
-      const rates = Object.values(state.mia.playerProfile.recentWinRateByDiv)
-        .filter((v): v is number => typeof v === 'number');
-      if (rates.length === 0) return false;
-      const avg = rates.reduce((s, v) => s + v, 0) / rates.length;
-      return condition === 'WIN_STREAK' ? avg > 0.65 : avg < 0.35;
+  switch (slotType) {
+    case 'RANDOM_STAR_PLAYER': {
+      const sorted = [...roster].sort((a, b) => b.stats.mechanics - a.stats.mechanics);
+      return sorted[0]?.name ?? 'Bintang Utama';
     }
-    case 'HIGH_TENSION': return state.mia.tensionScore > 0.65;
-    default: return false;
-  }
-}
-
-function resolveSlot(state: WorldState, org: OrganizationEntity | null, roster: PlayerEntity[],
-  type: SlotResolverType, prng: Prng): string | number {
-  const star = roster.length
-    ? [...roster].sort((a, b) => b.reputation - a.reputation)[0] : null;
-  const others = Object.values(state.organizations).filter((o) => o.id !== org?.id);
-  switch (type) {
-    case 'RANDOM_STAR_PLAYER': return star?.name ?? 'bintang tim';
-    case 'RANDOM_ROSTER_PLAYER':
-      return roster.length ? prng.pick(roster).name : 'salah satu pemain';
-    case 'RANDOM_RIVAL_ORG':
-      return others.length ? prng.pick(others).name : 'organisasi rival';
+    case 'RANDOM_ROSTER_PLAYER': {
+      return rng.pick(roster)?.name ?? 'Pemain Inti';
+    }
+    case 'RANDOM_RIVAL_ORG': {
+      const rivals = Object.values(state.organizations).filter((o) => o.id !== org?.id);
+      return rng.pick(rivals)?.name ?? 'Tim Rival';
+    }
     case 'RANDOM_HIGHER_TIER_ORG': {
-      const higher = org ? others.filter((o) => tierRank(o.tier) > tierRank(org.tier)) : others;
-      const pool = higher.length ? higher : others;
-      return pool.length ? prng.pick(pool).name : 'tim tier atas';
+      const myRank = org ? tierRank(org.tier) : 1;
+      const higher = Object.values(state.organizations).filter(
+        (o) => o.id !== org?.id && tierRank(o.tier) >= myRank
+      );
+      const fallback = Object.values(state.organizations).filter((o) => o.id !== org?.id);
+      return (rng.pick(higher) ?? rng.pick(fallback))?.name ?? 'Organisasi Elit';
     }
     case 'ACTIVE_DIVISION': {
-      const divs = org?.activeDivisions ?? [];
-      return divs.length ? DIVISION_NAMES[prng.pick(divs)] : 'MOBA';
+      const div = org ? rng.pick(org.activeDivisions) ?? 'moba' : 'moba';
+      return DIVISION_REGISTRY[div].displayName;
     }
-    case 'CALC_BUDGET_15PCT': return Math.round((org?.budget ?? 0) * 0.15);
-    case 'CALC_SALARY_X2': return (star?.weeklySalary ?? 0) * 2;
+    case 'CALC_BUDGET_15PCT': {
+      const base = org ? Math.max(1500, Math.round(Math.abs(org.budget) * 0.15)) : 2500;
+      return Math.min(18000, base);
+    }
+    case 'CALC_SALARY_X2': {
+      const avgSal =
+        roster.length > 0
+          ? roster.reduce((s, p) => s + p.weeklySalary, 0) / roster.length
+          : 1000;
+      return Math.max(1200, Math.round(avgSal * 2));
+    }
   }
 }
 
-function interpolate(text: string, slots: Record<string, string | number>): string {
-  return text.replace(/\{\{(\w+)\}\}/g, (_, name: string) =>
-    name in slots ? String(slots[name]) : `{{${name}}}`);
+function evaluateDynamicAmount(
+  expr: number | string,
+  resolvedSlots: Record<string, string | number>
+): number {
+  if (typeof expr === 'number') return expr;
+  const trimmed = expr.trim();
+  const sign = trimmed.startsWith('-') ? -1 : 1;
+  const clean = trimmed.replace(/^[-+]/, '');
+  const [slotKey, multRaw] = clean.split('*');
+  const baseVal = Number(resolvedSlots[slotKey] ?? 0);
+  const mult = multRaw ? Number(multRaw) : 1;
+  if (!Number.isFinite(baseVal) || !Number.isFinite(mult)) return 0;
+  return Math.round(sign * baseVal * mult);
 }
 
-export function rollWeeklyEvent(state: WorldState, prng: Prng): HydratedEventInstance | null {
+export function rollWeeklyEvent(
+  state: WorldState,
+  templates: readonly RandomEventTemplate[],
+  rng: SeededRng
+): HydratedEventInstance | null {
+  if (state.pendingEvent) return state.pendingEvent;
+
   const mia = state.mia;
-  if (state.pendingEvent) return null;
-  const chance = mia.weeksSinceLastEvent >= 3 ? 1 : mia.weeksSinceLastEvent >= 2 ? 0.7 : 0.35;
-  const org = userOrg(state);
-  const roster = userRoster(state, org);
-  const now = absoluteWeek(state);
+  mia.weeksSinceLastEvent += 1;
 
-  const eligible = EVENT_PACK.filter((tpl) =>
-    tpl.modes.includes(state.activeMode)
-    && !(tpl.isUnique && mia.completedUniqueEvents.includes(tpl.id))
-    && (mia.eventCooldowns[tpl.id] === undefined || now - mia.eventCooldowns[tpl.id] >= tpl.cooldownWeeks)
-    && conditionsMet(state, org, roster, tpl));
+  // Peluang muncul naik seiring tensionScore & jeda minggu tanpa event
+  const triggerChance = clamp(
+    0.22 + (mia.tensionScore / 100) * 0.25 + mia.weeksSinceLastEvent * 0.14,
+    0.15,
+    0.92
+  );
 
-  if (eligible.length === 0 || !prng.chance(chance)) {
-    mia.weeksSinceLastEvent++;
+  if (rng.next() > triggerChance) {
+    mia.tensionScore = clamp(mia.tensionScore + 4, 0, 100);
     return null;
   }
 
-  const tension = Math.min(1, Math.max(0, mia.tensionScore));
-  const weights = eligible.map((tpl) => {
-    let w = tpl.baseWeight;
-    for (const mod of tpl.dynamicModifiers ?? []) {
-      if (dynamicConditionMet(state, org, roster, mod.condition)) w *= mod.multiplyWeight;
+  const absWeek = getAbsoluteWeek(state.date);
+  const org = state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
+  const myTierRank = org ? tierRank(org.tier) : 1;
+
+  const roster = org
+    ? Object.values(org.rosters)
+        .flat()
+        .map((id) => (id ? state.players[id] : undefined))
+        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired)
+    : [];
+  const avgMorale =
+    roster.length > 0 ? roster.reduce((s, p) => s + p.morale, 0) / roster.length : 70;
+  const avgStamina =
+    roster.length > 0 ? roster.reduce((s, p) => s + p.stamina, 0) / roster.length : 80;
+
+  const eligible = templates.filter((tpl) => {
+    if (!tpl.modes.includes(state.activeMode)) return false;
+    if (tpl.conditions?.unique && mia.completedUniqueEvents.includes(tpl.id)) return false;
+    if (tpl.conditions?.minTier && myTierRank < tierRank(tpl.conditions.minTier)) return false;
+    if (
+      tpl.conditions?.requiredFlag &&
+      !mia.activeFlags.some((f) => f.flag === tpl.conditions?.requiredFlag)
+    ) {
+      return false;
     }
-    if (tpl.category === 'FRICTION' || tpl.category === 'HEALTH_BURNOUT') w *= 0.7 + tension;
-    else if (tpl.category === 'OPPORTUNITY') w *= Math.max(0.2, 1.3 - tension * 0.6);
-    return Math.max(0.01, w);
+    const cdUntil = mia.eventCooldowns[tpl.id] ?? 0;
+    return absWeek >= cdUntil;
   });
 
-  const tpl = prng.weightedPick(eligible, weights);
-  const resolvedSlots: Record<string, string | number> = {};
-  for (const [name, type] of Object.entries(tpl.slots)) {
-    resolvedSlots[name] = resolveSlot(state, org, roster, type, prng);
+  if (eligible.length === 0) return null;
+
+  const weighted = eligible.map((tpl) => {
+    let w = tpl.baseWeight;
+    for (const mod of tpl.dynamicModifiers ?? []) {
+      if (mod.condition === 'BUDGET_LOW' && org && org.budget < 12000) w *= mod.multiplyWeight;
+      if (mod.condition === 'MORALE_LOW' && avgMorale < 50) w *= mod.multiplyWeight;
+      if (mod.condition === 'STAMINA_LOW' && avgStamina < 50) w *= mod.multiplyWeight;
+    }
+    return { tpl, weight: Math.max(1, w) };
+  });
+
+  const totalWeight = weighted.reduce((sum, item) => sum + item.weight, 0);
+  let roll = rng.next() * totalWeight;
+  let picked = weighted[0].tpl;
+  for (const item of weighted) {
+    roll -= item.weight;
+    if (roll <= 0) {
+      picked = item.tpl;
+      break;
+    }
   }
-  const rawText = tpl.textTemplate[state.activeMode]
-    ?? tpl.textTemplate.PLAYER_CAREER ?? tpl.textTemplate.MANAGER_CAREER ?? tpl.title;
+
+  const resolvedSlots: Record<string, string | number> = {};
+  for (const [key, resolver] of Object.entries(picked.slots)) {
+    resolvedSlots[key] = resolveSlotValue(resolver, state, rng);
+  }
+
+  const rawText =
+    picked.textTemplate[state.activeMode] ??
+    Object.values(picked.textTemplate)[0] ??
+    picked.title;
+
+  const resolvedText = rawText.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+    const val = resolvedSlots[key];
+    if (typeof val === 'number') return `$${val.toLocaleString('en-US')}`;
+    return val !== undefined ? String(val) : key;
+  });
 
   const instance: HydratedEventInstance = {
-    instanceId: `${tpl.id}-s${state.date.season}w${state.date.week}`,
-    templateId: tpl.id, category: tpl.category, title: tpl.title,
-    resolvedText: interpolate(rawText, resolvedSlots),
-    resolvedSlots, choices: tpl.choices,
-    triggeredAtSeason: state.date.season, triggeredAtWeek: state.date.week,
+    instanceId: `ev_${state.date.season}_${state.date.week}_${picked.id}`,
+    templateId: picked.id,
+    title: picked.title,
+    category: picked.category,
+    resolvedText,
+    resolvedSlots,
+    choices: picked.choices,
+    triggeredAtSeason: state.date.season,
+    triggeredAtWeek: state.date.week,
   };
+
   state.pendingEvent = instance;
   mia.weeksSinceLastEvent = 0;
-  mia.eventCooldowns[tpl.id] = now;
+  mia.eventCooldowns[picked.id] = absWeek + picked.cooldownWeeks;
+  mia.tensionScore = clamp(mia.tensionScore - 12, 10, 100);
+  if (picked.conditions?.unique && !mia.completedUniqueEvents.includes(picked.id)) {
+    mia.completedUniqueEvents.push(picked.id);
+  }
+
   return instance;
 }
 
-/** Evaluasi ekspresi budgetDelta aman tanpa eval: [-]slotName[*|/angka] atau angka murni. */
-export function evaluateBudgetDelta(
-  delta: number | string, slots: Record<string, string | number>): number {
-  if (typeof delta === 'number') return delta;
-  const m = delta.trim().match(/^(-)?(\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_]*)(?:\s*([*/])\s*(\d+(?:\.\d+)?))?$/);
-  if (!m) return 0;
-  const [, sign, base, op, operand] = m;
-  let value: number;
-  if (/^\d/.test(base)) value = parseFloat(base);
-  else {
-    const slot = slots[base];
-    value = typeof slot === 'number' ? slot : 0;
-  }
-  if (op && operand) value = op === '*' ? value * parseFloat(operand) : value / parseFloat(operand);
-  return Math.round(sign ? -value : value);
-}
+export function applyEventChoice(
+  state: WorldState,
+  choiceId: string,
+  _templates?: readonly RandomEventTemplate[]
+): void {
+  const event = state.pendingEvent;
+  if (!event) return;
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const choice = event.choices.find((c) => c.id === choiceId) ?? event.choices[0];
+  const eff = choice.effects;
+  const org = state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
+  const roster = org
+    ? Object.values(org.rosters)
+        .flat()
+        .map((id) => (id ? state.players[id] : undefined))
+        .filter((p): p is NonNullable<typeof p> => p !== undefined && !p.isRetired)
+    : [];
 
-export function applyEventChoice(state: WorldState, choiceId: string): string {
-  const pending = state.pendingEvent;
-  if (!pending) return 'Tidak ada event yang menunggu keputusan.';
-  const choice = pending.choices.find((c) => c.id === choiceId) ?? pending.choices[0];
-  const fx = choice.effects;
-  const org = userOrg(state);
-  const roster = userRoster(state, org);
-  const changes: string[] = [];
-
-  if (fx.budgetDelta !== undefined && org) {
-    const delta = evaluateBudgetDelta(fx.budgetDelta, pending.resolvedSlots);
-    if (delta !== 0) {
-      org.budget += delta;
-      changes.push(`anggaran ${delta > 0 ? '+' : ''}${delta.toLocaleString('id-ID')} kredit`);
+  if (eff.budgetDelta !== undefined) {
+    const amount = evaluateDynamicAmount(eff.budgetDelta, event.resolvedSlots);
+    if (state.activeMode === 'MANAGER_CAREER' && org) {
+      org.budget += amount;
+    } else if (state.activeMode === 'PLAYER_CAREER') {
+      state.playerCareer.personalWealth += amount;
     }
   }
-  if (fx.reputationDelta && org) {
-    org.brandReputation = clamp(org.brandReputation + fx.reputationDelta, 0, 100);
-    changes.push(`reputasi brand ${fx.reputationDelta > 0 ? '+' : ''}${fx.reputationDelta}`);
-  }
-  if (fx.moraleDelta) {
-    for (const p of roster) p.morale = clamp(p.morale + fx.moraleDelta, 0, 100);
-    changes.push(`moral tim ${fx.moraleDelta > 0 ? '+' : ''}${fx.moraleDelta}`);
-  }
-  if (fx.staminaDelta) {
-    for (const p of roster) p.stamina = clamp(p.stamina + fx.staminaDelta, 0, 100);
-    changes.push(`stamina tim ${fx.staminaDelta > 0 ? '+' : ''}${fx.staminaDelta}`);
-  }
-  if (fx.rivalRelationDelta && org) {
-    const rivalName = Object.values(pending.resolvedSlots)
-      .find((v): v is string => typeof v === 'string'
-        && Object.values(state.organizations).some((o) => o.name === v && o.id !== org.id));
-    const rival = rivalName
-      ? Object.values(state.organizations).find((o) => o.name === rivalName) : undefined;
-    if (rival) {
-      org.rivalRelations[rival.id] = clamp(
-        (org.rivalRelations[rival.id] ?? 0) + fx.rivalRelationDelta, -100, 100);
-      changes.push(`hubungan dengan ${rival.name} ${fx.rivalRelationDelta > 0 ? '+' : ''}${fx.rivalRelationDelta}`);
+
+  if (eff.reputationDelta !== undefined) {
+    if (org) {
+      org.brandReputation = clamp(org.brandReputation + eff.reputationDelta, 0, 100);
+    }
+    if (state.controlledPlayerId && state.players[state.controlledPlayerId]) {
+      const plr = state.players[state.controlledPlayerId];
+      plr.reputation = clamp(plr.reputation + eff.reputationDelta, 0, 100);
     }
   }
-  if (choice.profileShift) {
-    const profile = state.mia.playerProfile;
-    for (const key of ['riskAppetite', 'commercialFocus', 'discipline'] as const) {
-      const shift = choice.profileShift[key];
-      if (shift !== undefined) profile[key] = clamp(profile[key] + shift, 0, 1);
+
+  if (eff.moraleDelta || eff.staminaDelta) {
+    for (const p of roster) {
+      if (eff.moraleDelta) p.morale = clamp(p.morale + eff.moraleDelta, 0, 100);
+      if (eff.staminaDelta) {
+        p.stamina = clamp(p.stamina + eff.staminaDelta, 0, 100);
+        if (p.stamina <= 15) {
+          state.mia.playerProfile.burnoutIncidents += 1;
+        }
+      }
     }
   }
-  if (choice.spawnFlag) {
-    const flag = interpolate(choice.spawnFlag.flagTemplate, pending.resolvedSlots);
-    const totalWeeks = absoluteWeek(state) + choice.spawnFlag.durationWeeks;
+
+  // Eksekusi rivalRelationDelta dan tandai otomatis sebagai Nemesis jika relasi <= -40
+  if (org && eff.rivalRelationDelta) {
+    const rivalName = String(event.resolvedSlots['rival'] ?? '');
+    const rivalOrg = Object.values(state.organizations).find(
+      (o) => o.id !== org.id && o.name === rivalName
+    );
+    if (rivalOrg) {
+      const nextRel = clamp(
+        (org.rivalRelations[rivalOrg.id] ?? 0) + eff.rivalRelationDelta,
+        -100,
+        100
+      );
+      org.rivalRelations[rivalOrg.id] = nextRel;
+      if (nextRel <= -40 && !state.mia.nemesisOrgs.includes(rivalOrg.id)) {
+        state.mia.nemesisOrgs.push(rivalOrg.id);
+      }
+    }
+  }
+
+  // Eksekusi scrimEfficiencyDelta sebagai peningkatan makro/synergy nyata pada roster
+  if (eff.scrimEfficiencyDelta && eff.scrimEfficiencyDelta !== 0) {
+    const statStep =
+      eff.scrimEfficiencyDelta >= 10 ? 2 : eff.scrimEfficiencyDelta > 0 ? 1 : -1;
+    for (const player of roster) {
+      player.stats.macro = clamp(player.stats.macro + statStep, 1, player.potential);
+      if (statStep > 0) {
+        player.stats.synergy = clamp(player.stats.synergy + 1, 1, player.potential);
+      }
+    }
+  }
+
+  if (eff.addFlag) {
+    const expAbs = getAbsoluteWeek(state.date) + eff.addFlag.durationWeeks;
+    const expSeason = Math.floor((expAbs - 1) / WEEKS_PER_SEASON) + 1;
+    const expWeek = ((expAbs - 1) % WEEKS_PER_SEASON) + 1;
     state.mia.activeFlags.push({
-      flag,
-      expiresAtSeason: Math.floor((totalWeeks - 1) / 14) + 1,
-      expiresAtWeek: ((totalWeeks - 1) % 14) + 1,
+      flag: eff.addFlag.flag,
+      expiresAtSeason: expSeason,
+      expiresAtWeek: expWeek,
     });
   }
-  const tensionDelta = pending.category === 'FRICTION' || pending.category === 'HEALTH_BURNOUT' ? 0.08
-    : pending.category === 'OPPORTUNITY' ? -0.06
-    : pending.category === 'ECONOMY' ? 0.03 : 0.02;
-  state.mia.tensionScore = clamp(state.mia.tensionScore + tensionDelta, 0, 1);
 
-  const tpl = EVENT_PACK.find((t) => t.id === pending.templateId);
-  if (tpl?.isUnique && !state.mia.completedUniqueEvents.includes(tpl.id)) {
-    state.mia.completedUniqueEvents.push(tpl.id);
+  if (choice.profileShift) {
+    const prof = state.mia.playerProfile;
+    if (choice.profileShift.riskAppetite) {
+      prof.riskAppetite = clamp(prof.riskAppetite + choice.profileShift.riskAppetite, 0, 1);
+    }
+    if (choice.profileShift.commercialFocus) {
+      prof.commercialFocus = clamp(
+        prof.commercialFocus + choice.profileShift.commercialFocus,
+        0,
+        1
+      );
+    }
+    if (choice.profileShift.discipline) {
+      prof.discipline = clamp(prof.discipline + choice.profileShift.discipline, 0, 1);
+    }
   }
-  state.pendingEvent = null;
 
-  const summary = changes.length
-    ? `${pending.title}: kamu memilih "${choice.label}". Dampak: ${changes.join(', ')}.`
-    : `${pending.title}: kamu memilih "${choice.label}". Tidak ada dampak langsung.`;
-  state.log.push(summary);
-  return summary;
+  state.pendingEvent = null;
 }

@@ -1,7 +1,18 @@
 import React from 'react';
-import { createRoot } from 'react-dom/client';
-import App from './App';
+import ReactDOM from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import './index.css';
-createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><App /></React.StrictMode>
+import { CommandCenterApp } from './ui/CommandCenterApp';
+
+registerSW({
+  immediate: true,
+  onOfflineReady() {
+    console.info('[PWA] APEX PROTOCOL siap dimainkan 100% offline.');
+  },
+});
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <CommandCenterApp />
+  </React.StrictMode>
 );

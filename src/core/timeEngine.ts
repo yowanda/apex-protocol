@@ -1,297 +1,381 @@
-// Orkestrasi loop mingguan APEX PROTOCOL — urutan deterministik satu pintu.
-import type { DivisionId, WorldState } from '../types/index';
-import { Prng } from './prng';
-import { DIVISIONS } from '../divisions/index';
-import { simulateFullMatch } from './matchEngine';
+import { DIVISION_REGISTRY } from '../divisions';
+import { clamp } from '../divisions/helpers';
+import { getAbsoluteWeek, rollWeeklyEvent } from '../mia/eventDirector';
 import {
-  generateFixtures, recordMatchResult, buildPlayoffs, settlePlayoffWeek, settleSeason,
+  evaluateProgressDirectives,
+  generateSeasonalPatches,
+  PatchNoteSummary,
+} from '../mia/progressDirector';
+import { evaluateMiaBriefing } from '../mia/utilityAI';
+import { DivisionId } from '../types/core';
+import { HydratedEventInstance, RandomEventTemplate } from '../types/event';
+import { MiaAdviceItem } from '../types/mia';
+import { DelegationReport, StaffEntity, StaffTrait } from '../types/staff';
+import { WorldState } from '../types/worldState';
+import { BoardEvaluationResult, evaluateWeeklyBoardConfidence } from './boardEngine';
+import {
+  archiveSeasonToCareerHistory,
+  distributeSeasonPrizes,
+  generatePlayoffFinals,
+  generatePlayoffSemifinals,
+  PrizePayoutRecord,
+  processPromotionAndRelegation,
+  resetAndGenerateSeasonSchedules,
+  simulateWeeklyLeagueMatches,
+  TierMovementRecord,
+  WeeklyMatchDigest,
 } from './leagueEngine';
-import { runDelegation } from './staffDelegation';
-import { evaluateBoard } from './boardEngine';
-import { applyWeeklyAllocation } from './playerCareerEngine';
-import { rollWeeklyEvent } from '../mia/eventDirector';
-import { buildBriefing } from '../mia/utilityAI';
-import { applyOffSeasonPatch } from '../mia/progressDirector';
+import { processWeeklyPlayerCareerReset } from './playerCareerEngine';
+import { SeededRng } from './prng';
+import { runWeeklyStaffDelegations } from './staffDelegation';
 
-const FIRST_NAMES = ['Raka','Dimas','Fajar','Galih','Hendra','Ilham','Joko','Krisna','Lukman','Made','Nanda','Oscar','Putra','Rizky','Satria','Teguh','Umar','Vino','Wahyu','Yoga','Zaki','Arief','Bimo','Candra','Dedi','Eko','Fikri','Gilang','Hadi','Irfan'];
-const LAST_NAMES = ['Pratama','Saputra','Wijaya','Nugroho','Hidayat','Ramadhan','Kurniawan','Firmansyah','Anggara','Pramudya','Setiawan','Utama','Mahesa','Aditya','Bagaskara','Cahyono','Darmawan','Effendi','Fauzi','Gunawan'];
+const WEEKS_PER_SEASON = 14;
+const REGEN_FIRST_NAMES = ['Aiden', 'Ryu', 'Kael', 'Sora', 'Bima', 'Vex', 'Lukas', 'Nadia', 'Zaki', 'Hana'];
+const REGEN_TAGS = ['Nova', 'Pulse', 'Kuro', 'Apex', 'Volt', 'Drift', 'Echo', 'Zero', 'Flux', 'Rift'];
+const STAFF_TRAITS: readonly StaffTrait[] = [
+  'CALM_UNDER_PRESSURE',
+  'DISCIPLINARIAN',
+  'MEDIA_SAVVY',
+  'YOUTH_DEVELOPER',
+  'BUDGET_HAWK',
+];
 
-function userOrg(state: WorldState) {
-  return state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
+export interface WeeklyTickResult {
+  blockedByEvent: boolean;
+  newEvent: HydratedEventInstance | null;
+  delegationReports: DelegationReport[];
+  weeklyMatchResults: WeeklyMatchDigest[];
+  boardEvaluation: BoardEvaluationResult;
+  miaBriefing: MiaAdviceItem[];
+  seasonPrizes: PrizePayoutRecord[];
+  tierMovements: TierMovementRecord[];
+  seasonalPatches: PatchNoteSummary[];
+  retiredPlayerNames: string[];
+  newRegenCount: number;
 }
 
-/** Match user minggu ini yang belum dimainkan (untuk Match Center manual). */
-export function pendingUserFixtures(state: WorldState) {
-  const org = userOrg(state);
-  if (!org) return [];
-  const out: { leagueId: string; fixtureId: string; division: DivisionId; homeOrgId: string; awayOrgId: string }[] = [];
-  for (const league of Object.values(state.leagues)) {
-    if (!org.activeDivisions.includes(league.division)) continue;
-    for (const f of league.fixtures) {
-      if (f.week === state.date.week && !f.played && (f.homeOrgId === org.id || f.awayOrgId === org.id)) {
-        out.push({ leagueId: league.id, fixtureId: f.id, division: league.division, homeOrgId: f.homeOrgId, awayOrgId: f.awayOrgId });
-      }
-    }
-  }
-  return out;
+function pruneExpiredFlags(state: WorldState): void {
+  const currentAbs = getAbsoluteWeek(state.date);
+  state.mia.activeFlags = state.mia.activeFlags.filter((f) => {
+    const expAbs = (f.expiresAtSeason - 1) * WEEKS_PER_SEASON + f.expiresAtWeek;
+    return expAbs > currentAbs;
+  });
 }
 
-/** Selesaikan fixture user setelah match manual dimainkan di UI. */
-export function completeUserFixture(
-  state: WorldState, leagueId: string, fixtureId: string,
-  homeScore: number, awayScore: number,
-): string[] {
-  const league = state.leagues[leagueId];
-  const fixture = league?.fixtures.find((f) => f.id === fixtureId);
-  if (!league || !fixture || fixture.played) return [];
-  recordMatchResult(league, fixture, homeScore, awayScore);
-  const org = userOrg(state);
-  const won = fixture.winnerOrgId === org?.id;
-  if (state.activeMode === 'MANAGER_CAREER') {
-    state.board.seasonMatches += 1;
-    if (won) state.board.seasonWins += 1;
-    if (state.board.ultimatum) {
-      state.board.ultimatum.matchesLeft -= 1;
-      if (won) state.board.ultimatum.winsSoFar += 1;
-    }
-  }
-  const div = league.division;
-  const prev = state.mia.playerProfile.recentWinRateByDiv[div] ?? 0.5;
-  state.mia.playerProfile.recentWinRateByDiv[div] = prev * 0.8 + (won ? 0.2 : 0);
-  return [`${DIVISIONS[div].displayName}: ${state.organizations[fixture.homeOrgId]?.name} ${homeScore}-${awayScore} ${state.organizations[fixture.awayOrgId]?.name}${won ? ' — MENANG!' : ''}`];
-}
-
-function weeklyEconomy(state: WorldState, log: string[]) {
+function processWeeklyEconomyAndRecovery(state: WorldState): void {
   for (const org of Object.values(state.organizations)) {
-    let salaries = 0;
-    for (const roster of Object.values(org.rosters)) {
-      for (const pid of roster ?? []) {
-        const p = state.players[pid];
-        if (p) { salaries += p.weeklySalary; p.contractWeeksLeft = Math.max(0, p.contractWeeksLeft - 1); }
-      }
-    }
-    for (const sid of org.staffIds) {
-      const s = state.staff[sid];
-      if (s) { salaries += s.weeklySalary; s.contractWeeksLeft = Math.max(0, s.contractWeeksLeft - 1); }
-    }
-    let sponsorIncome = 0;
-    org.sponsors = org.sponsors.filter((sp) => {
-      if (sp.weeksRemaining <= 0) return false;
-      sponsorIncome += sp.weeklyPayout;
-      sp.weeksRemaining -= 1;
-      return sp.weeksRemaining > 0;
-    });
-    const mediaIncome = org.facilities.mediaStudioLevel * 400;
-    const tierIncome: Record<number, number> = { 1: 20000, 2: 8000, 3: 3500, 4: 35000 };
-    const matchdayIncome = Math.round(
-      (tierIncome[org.tier] ?? 3500) * org.activeDivisions.length * (0.7 + org.brandReputation / 100),
+    const sponsorIncome = org.sponsors.reduce((sum, sp) => sum + sp.weeklyPayout, 0);
+    const mediaIncome =
+      org.facilities.mediaStudioLevel * 450 + Math.round(org.brandReputation * 15);
+
+    const rosterIds = Object.values(org.rosters).flat().filter((id): id is string => Boolean(id));
+    const playerWages = rosterIds.reduce(
+      (sum, id) => sum + (state.players[id]?.weeklySalary ?? 0),
+      0
     );
-    org.budget += sponsorIncome + mediaIncome + matchdayIncome - salaries;
-    if (org.id === state.controlledOrgId) {
-      log.push(`Keuangan: matchday +${matchdayIncome}, sponsor +${sponsorIncome}, media +${mediaIncome}, gaji -${salaries} → budget ${org.budget}.`);
-      if (org.budget < 0) log.push('PERINGATAN: budget negatif! CEO tidak senang.');
+    const staffWages = org.staffIds.reduce(
+      (sum, id) => sum + (state.staff[id]?.weeklySalary ?? 0),
+      0
+    );
+
+    org.budget += sponsorIncome + mediaIncome - playerWages - staffWages;
+
+    org.sponsors = org.sponsors
+      .map((sp) => ({ ...sp, weeksRemaining: sp.weeksRemaining - 1 }))
+      .filter((sp) => sp.weeksRemaining > 0);
+
+    const staminaRecovery = 4 + org.facilities.gamingHouseLevel * 2;
+    const mentalStability = org.facilities.psychologistLevel;
+
+    for (const playerId of rosterIds) {
+      const p = state.players[playerId];
+      if (!p || p.isRetired) continue;
+
+      p.stamina = clamp(p.stamina + staminaRecovery, 0, 100);
+      if (p.morale < 60 && mentalStability > 0) {
+        p.morale = clamp(p.morale + mentalStability, 0, 100);
+      }
+
+      p.contractWeeksLeft = Math.max(0, p.contractWeeksLeft - 1);
+      if (p.contractWeeksLeft === 0 && p.id !== state.controlledPlayerId) {
+        p.orgId = null;
+        const divRoster = org.rosters[p.division];
+        if (divRoster) {
+          org.rosters[p.division] = divRoster.filter((id) => id !== p.id);
+        }
+      }
+    }
+
+    for (const staffId of org.staffIds) {
+      const s = state.staff[staffId];
+      if (!s) continue;
+      s.contractWeeksLeft = Math.max(0, s.contractWeeksLeft - 1);
     }
   }
 }
 
-function weeklyRecovery(state: WorldState) {
-  for (const org of Object.values(state.organizations)) {
-    const recovery = 14 + org.facilities.gamingHouseLevel * 4;
-    const moraleDrift = org.facilities.psychologistLevel * 1.5;
-    for (const roster of Object.values(org.rosters)) {
-      for (const pid of roster ?? []) {
-        const p = state.players[pid];
-        if (!p || p.isRetired) continue;
-        p.stamina = Math.min(100, p.stamina + recovery);
-        p.morale = Math.max(0, Math.min(100, p.morale + (p.morale < 55 ? moraleDrift : -1)));
-      }
-    }
-  }
-}
+function runOffSeasonAgingAndRegen(
+  state: WorldState,
+  rng: SeededRng
+): { retiredNames: string[]; regenCount: number } {
+  const retiredNames: string[] = [];
+  let regenCount = 0;
 
-function agingAndRegen(state: WorldState, prng: Prng): { retired: string[]; rookies: string[] } {
-  const retired: string[] = [];
-  const rookies: string[] = [];
-  for (const p of Object.values(state.players)) {
-    if (p.isRetired) continue;
-    p.age += 1;
-    const [, peakEnd] = p.peakAgeRange;
-    if (p.age > peakEnd) {
-      const decline = prng.nextInt(1, 4);
-      p.stats.mechanics = Math.max(30, p.stats.mechanics - decline);
-      p.stats.consistency = Math.max(30, p.stats.consistency - Math.max(0, decline - 1));
-    } else if (p.age < p.peakAgeRange[0]) {
-      const grow = prng.nextInt(1, 3);
-      const avg = (p.stats.mechanics + p.stats.macro + p.stats.composure + p.stats.synergy + p.stats.consistency) / 5;
-      if (avg < p.potential) {
-        p.stats.mechanics = Math.min(99, p.stats.mechanics + grow);
-        p.stats.macro = Math.min(99, p.stats.macro + grow);
-      }
+  for (const player of Object.values(state.players)) {
+    if (player.isRetired) continue;
+
+    player.age += 1;
+    const [peakMin, peakMax] = player.peakAgeRange;
+
+    if (player.age < peakMin) {
+      player.stats.mechanics = clamp(
+        player.stats.mechanics + rng.nextInt(1, 3),
+        1,
+        player.potential
+      );
+      player.stats.macro = clamp(player.stats.macro + rng.nextInt(1, 2), 1, player.potential);
+    } else if (player.age > peakMax) {
+      player.stats.mechanics = clamp(player.stats.mechanics - rng.nextInt(1, 3), 25, 100);
+      player.stats.macro = clamp(player.stats.macro + rng.nextInt(0, 1), 1, 100);
     }
-    const retireAge = p.division === 'fps' ? 31 : 30;
-    if (p.age >= retireAge && prng.chance(0.65)) {
-      p.isRetired = true;
-      retired.push(p.name);
-      if (p.orgId) {
-        const org = state.organizations[p.orgId];
-        const roster = org?.rosters[p.division];
-        if (roster) org.rosters[p.division] = roster.filter((id) => id !== p.id);
+
+    const retireChance = player.age >= 31 ? 0.65 : player.age >= 28 ? 0.25 : 0;
+    if (player.id !== state.controlledPlayerId && rng.next() < retireChance) {
+      player.isRetired = true;
+      retiredNames.push(player.name);
+
+      if (player.orgId && state.organizations[player.orgId]) {
+        const org = state.organizations[player.orgId];
+        const divRoster = org.rosters[player.division];
+        if (divRoster) {
+          org.rosters[player.division] = divRoster.filter((id) => id !== player.id);
+        }
       }
-      if (prng.chance(0.5)) {
-        const sid = `staff_ex_${p.id}`;
-        state.staff[sid] = {
-          id: sid, name: p.name, age: p.age, role: 'ASSISTANT_MANAGER',
-          orgId: null, assignedDivision: null, specialty: p.division,
-          weeklySalary: 600, contractWeeksLeft: 0,
+      player.orgId = null;
+
+      if (rng.next() < 0.5) {
+        const staffId = `stf_former_${player.id}`;
+        const newStaff: StaffEntity = {
+          id: staffId,
+          name: player.name,
+          age: player.age,
+          role: 'ASSISTANT_MANAGER',
+          orgId: null,
+          assignedDivision: null,
+          specialty: player.division,
+          weeklySalary: Math.max(700, Math.round(player.reputation * 18)),
+          contractWeeksLeft: 0,
           stats: {
-            administration: prng.nextInt(8, 15),
-            manManagement: prng.nextInt(8, 16),
-            tacticalExecution: prng.nextInt(10, 17),
+            administration: clamp(
+              Math.round(player.stats.consistency / 6) + rng.nextInt(1, 3),
+              6,
+              18
+            ),
+            manManagement: clamp(Math.round(player.stats.composure / 5), 6, 19),
+            tacticalExecution: clamp(Math.round(player.stats.macro / 5), 7, 20),
           },
-          traits: [], formerPlayerId: p.id,
+          traits: [rng.pick(STAFF_TRAITS) ?? 'CALM_UNDER_PRESSURE'],
+          formerPlayerId: player.id,
         };
+        state.staff[staffId] = newStaff;
       }
-      p.orgId = null;
     }
   }
-  // Regen: 2 rookie per divisi per musim sebagai free agent
-  for (const division of Object.keys(DIVISIONS) as DivisionId[]) {
-    for (let i = 0; i < 2; i++) {
-      const id = `player_rookie_${state.date.season}_${division}_${i}_${prng.nextInt(1000, 9999)}`;
-      const base = prng.nextInt(48, 62);
-      const name = `${prng.pick(FIRST_NAMES)} ${prng.pick(LAST_NAMES)}`;
+
+  for (const divId of Object.keys(DIVISION_REGISTRY) as DivisionId[]) {
+    const mod = DIVISION_REGISTRY[divId];
+    for (let i = 0; i < 2; i += 1) {
+      const id = `plr_s${state.date.season}_${divId}_${rng.nextInt(1000, 9999)}`;
+      const potential = rng.nextInt(72, 96);
+      const baseStat = rng.nextInt(48, 66);
+
       state.players[id] = {
-        id, name, age: prng.nextInt(16, 19), peakAgeRange: [21, 27],
-        division, role: prng.pick(DIVISIONS[division].roles), orgId: null,
-        weeklySalary: 350, contractWeeksLeft: 0,
+        id,
+        name: `${rng.pick(REGEN_FIRST_NAMES)} "${rng.pick(REGEN_TAGS)}"`,
+        age: rng.nextInt(16, 18),
+        peakAgeRange: divId === 'fps' ? [18, 23] : [20, 26],
+        division: divId,
+        role: rng.pick(mod.roles) ?? mod.roles[0],
+        orgId: null,
+        weeklySalary: rng.nextInt(400, 850),
+        contractWeeksLeft: 0,
         stats: {
-          mechanics: base + prng.nextInt(-5, 8), macro: base + prng.nextInt(-8, 5),
-          composure: base + prng.nextInt(-5, 5), synergy: base + prng.nextInt(-5, 5),
-          consistency: base + prng.nextInt(-5, 5),
+          mechanics: baseStat + rng.nextInt(0, 8),
+          macro: baseStat - rng.nextInt(0, 6),
+          composure: baseStat,
+          synergy: baseStat,
+          consistency: baseStat,
         },
-        potential: prng.nextInt(75, 95), stamina: 90, morale: 70,
-        reputation: prng.nextInt(10, 30), isRetired: false, traits: ['ROOKIE'],
+        potential,
+        stamina: 100,
+        morale: 75,
+        reputation: rng.nextInt(10, 30),
+        isRetired: false,
+        traits: ['ROOKIE_PRODIGY'],
       };
-      rookies.push(name);
+      regenCount += 1;
     }
   }
-  return { retired, rookies };
+
+  return { retiredNames, regenCount };
 }
 
-function rebuildLeagues(state: WorldState) {
-  // Bangun ulang liga musim baru berdasarkan tier org saat ini
-  const divisions = Object.keys(DIVISIONS) as DivisionId[];
-  for (const division of divisions) {
-    for (const tier of [1, 2, 3] as const) {
-      const orgs = Object.values(state.organizations)
-        .filter((o) => o.tier === tier && o.activeDivisions.includes(division))
-        .map((o) => o.id);
-      const leagueId = `league-${division}-t${tier}`;
-      if (orgs.length < 2) { delete state.leagues[leagueId]; continue; }
-      state.leagues[leagueId] = {
-        id: leagueId,
-        name: `${DIVISIONS[division].displayName} ${tier === 1 ? 'Global' : tier === 2 ? 'Regional' : 'Amateur'} League`,
-        division, tier, participatingOrgs: orgs,
-        standings: Object.fromEntries(orgs.map((id) => [id, { wins: 0, losses: 0, points: 0 }])),
-        fixtures: [], championOrgId: null,
-      };
-      generateFixtures(state.leagues[leagueId]);
+function refillAiRostersFromFreeAgents(state: WorldState, rng: SeededRng): void {
+  const freeAgents = Object.values(state.players).filter(
+    (p) => !p.isRetired && p.orgId === null && p.id !== state.controlledPlayerId
+  );
+
+  for (const org of Object.values(state.organizations)) {
+    if (org.id === state.controlledOrgId) continue;
+
+    for (const divId of org.activeDivisions) {
+      const mod = DIVISION_REGISTRY[divId];
+      const currentRoster = org.rosters[divId] ?? [];
+      const needed = mod.rosterSize - currentRoster.length;
+      if (needed <= 0) continue;
+
+      const candidates = freeAgents
+        .filter((p) => p.division === divId && p.orgId === null)
+        .sort((a, b) => b.stats.mechanics - a.stats.mechanics);
+
+      for (let i = 0; i < needed && i < candidates.length; i += 1) {
+        const picked = candidates[i];
+        picked.orgId = org.id;
+        picked.contractWeeksLeft = rng.nextInt(14, 28);
+        currentRoster.push(picked.id);
+      }
+      org.rosters[divId] = currentRoster;
     }
   }
 }
 
-/**
- * Maju satu minggu. Mengembalikan log kejadian minggu ini.
- * Terblokir bila pendingEvent belum dipilih atau match user belum dimainkan
- * (kecuali matchControl didelegasikan ke asisten = auto-manage).
- */
-export function advanceWeek(state: WorldState): string[] {
-  const log: string[] = [];
-  if (state.pendingEvent) return ['Selesaikan dulu event yang menunggu keputusanmu.'];
-  if (state.board.fired) return ['Kamu sedang menganggur. Pilih tawaran kerja dulu.'];
-
-  const prng = new Prng(state.prng);
-  const org = userOrg(state);
-  const week = state.date.week;
-
-  // 1. Match user yang belum dimainkan: auto-manage bila didelegasikan, selain itu blokir
-  const pending = pendingUserFixtures(state);
-  for (const pf of pending) {
-    const assignee = org?.delegation[pf.division]?.matchControl;
-    if (assignee && assignee !== 'PLAYER') {
-      const res = simulateFullMatch(state, pf.division, pf.homeOrgId, pf.awayOrgId, prng);
-      log.push(...completeUserFixture(state, pf.leagueId, pf.fixtureId, res.homeScore, res.awayScore));
-      log.push(`(Auto-manage oleh asisten ${state.staff[assignee]?.name ?? ''})`);
-    }
-  }
-  if (pendingUserFixtures(state).length > 0) {
-    state.prng = prng.state;
-    return ['Ada match minggu ini yang belum dimainkan. Mainkan di Match Center, atau delegasikan matchControl ke asisten manajer.'];
-  }
-
-  // 2. Delegasi asisten manajer
-  state.weeklyDelegationLogs = runDelegation(state, prng);
-  for (const r of state.weeklyDelegationLogs) log.push(`Delegasi ${DIVISIONS[r.division].displayName}: ${r.summary}`);
-
-  // 3. Player Career mingguan
-  if (state.activeMode === 'PLAYER_CAREER') log.push(...applyWeeklyAllocation(state));
-
-  // 4. Ekonomi + pemulihan
-  weeklyEconomy(state, log);
-  weeklyRecovery(state);
-
-  // 5. Simulasi match AI minggu ini + playoff
-  if (week <= 10) log.push(...simAiWeek(state, prng));
-  if (week === 10) {
-    for (const league of Object.values(state.leagues)) buildPlayoffs(state, league);
-    log.push('Regular season selesai! Playoff dimulai minggu depan.');
-  }
-  if (week === 11 || week === 12) log.push(...settlePlayoffWeek(state, prng));
-
-  // 6. Evaluasi CEO
-  if (state.activeMode === 'MANAGER_CAREER') log.push(...evaluateBoard(state, null));
-
-  // 7. Majukan kalender
+function advanceCalendar(state: WorldState): boolean {
+  let enteredOffSeason = false;
   state.date.week += 1;
-  if (state.date.week > 14) {
-    // Akhir musim: settle + patch + aging/regen + liga baru
-    const allRecords = settleSeason(state, prng);
-    // settleSeason sudah mengarsipkan history/trofi/hadiah untuk liga user.
-    const records = allRecords.filter((r) => r.ourPlacement !== 'Tidak ikut');
-    const patchNotes = applyOffSeasonPatch(state, prng);
-    const { retired, rookies } = agingAndRegen(state, prng);
-    state.lastSeasonSummary = {
-      season: state.date.season, records, patchNotes,
-      retiredNames: retired, rookieNames: rookies,
-    };
+
+  if (state.date.week > WEEKS_PER_SEASON) {
     state.date.season += 1;
     state.date.week = 1;
-    state.board.seasonWins = 0;
-    state.board.seasonMatches = 0;
-    rebuildLeagues(state);
-    log.push(`Musim ${state.date.season - 1} selesai. Ringkasan akhir musim tersedia.`);
+    state.date.phase = 'REGULAR';
+  } else if (state.date.week >= 13) {
+    if (state.date.phase !== 'OFF_SEASON') enteredOffSeason = true;
+    state.date.phase = 'OFF_SEASON';
+  } else if (state.date.week >= 11) {
+    state.date.phase = 'PLAYOFFS';
+  } else {
+    state.date.phase = 'REGULAR';
   }
-  state.date.phase = state.date.week <= 10 ? 'REGULAR' : state.date.week <= 12 ? 'PLAYOFFS' : 'OFF_SEASON';
 
-  // 8. Event acak + briefing MIA
-  const ev = rollWeeklyEvent(state, prng);
-  if (ev) log.push(`Event baru: ${ev.title}`);
-  state.mia.currentBriefing = buildBriefing(state);
-
-  state.prng = prng.state;
-  state.log = [...log, ...state.log].slice(0, 120);
-  return log;
+  return enteredOffSeason;
 }
 
-function simAiWeek(state: WorldState, prng: Prng): string[] {
-  const log: string[] = [];
-  for (const league of Object.values(state.leagues)) {
-    for (const f of league.fixtures) {
-      if (f.week !== state.date.week || f.played) continue;
-      if (f.homeOrgId === state.controlledOrgId || f.awayOrgId === state.controlledOrgId) continue;
-      const res = simulateFullMatch(state, league.division, f.homeOrgId, f.awayOrgId, prng);
-      recordMatchResult(league, f, res.homeScore, res.awayScore);
-    }
+export function advanceWeek(
+  state: WorldState,
+  eventTemplates: readonly RandomEventTemplate[]
+): WeeklyTickResult {
+  const emptyBoard: BoardEvaluationResult = {
+    trustDelta: 0,
+    ultimatumIssued: null,
+    ultimatumPassed: false,
+    wasFired: false,
+  };
+
+  if (state.pendingEvent) {
+    return {
+      blockedByEvent: true,
+      newEvent: state.pendingEvent,
+      delegationReports: state.weeklyDelegationLogs,
+      weeklyMatchResults: [],
+      boardEvaluation: emptyBoard,
+      miaBriefing: state.mia.currentBriefing,
+      seasonPrizes: [],
+      tierMovements: [],
+      seasonalPatches: [],
+      retiredPlayerNames: [],
+      newRegenCount: 0,
+    };
   }
-  return log;
+
+  const rng = new SeededRng(state.prng);
+  const prevSeason = state.date.season;
+
+  pruneExpiredFlags(state);
+  const delegationReports = runWeeklyStaffDelegations(state, rng);
+  const weeklyMatchResults = simulateWeeklyLeagueMatches(state, rng);
+  processWeeklyEconomyAndRecovery(state);
+  const boardEvaluation = evaluateWeeklyBoardConfidence(state, rng);
+
+  const enteredOffSeason = advanceCalendar(state);
+  processWeeklyPlayerCareerReset(state);
+
+  let seasonPrizes: PrizePayoutRecord[] = [];
+  let tierMovements: TierMovementRecord[] = [];
+  let seasonalPatches: PatchNoteSummary[] = [];
+  let retiredPlayerNames: string[] = [];
+  let newRegenCount = 0;
+
+  if (state.date.week === 11) {
+    generatePlayoffSemifinals(state);
+  } else if (state.date.week === 12) {
+    generatePlayoffFinals(state);
+  }
+
+  if (enteredOffSeason) {
+    seasonPrizes = distributeSeasonPrizes(state);
+
+    // Arsipkan trofi & peringkat SEBELUM tim dipindah antar liga
+    archiveSeasonToCareerHistory(state, seasonPrizes, []);
+
+    tierMovements = processPromotionAndRelegation(state);
+
+    // Tempelkan catatan promosi/degradasi & tier terbaru ke arsip musim ini
+    const latestSeasonEntry = state.careerHistory.seasons[0];
+    if (
+      latestSeasonEntry &&
+      latestSeasonEntry.season === state.date.season &&
+      state.controlledOrgId
+    ) {
+      const userOrg = state.organizations[state.controlledOrgId];
+      if (userOrg) latestSeasonEntry.tierAtEnd = userOrg.tier;
+
+      for (const mv of tierMovements.filter((m) => m.orgId === state.controlledOrgId)) {
+        latestSeasonEntry.notableEvents.push(
+          mv.type === 'LEGACY_CROWNED'
+            ? `Mencapai Legacy Tier di ${mv.division.toUpperCase()}`
+            : `${mv.type === 'PROMOTION' ? 'Promosi' : 'Degradasi'} ${mv.division.toUpperCase()} (Tier ${mv.fromTier} -> Tier ${mv.toTier})`
+        );
+      }
+    }
+
+    evaluateProgressDirectives(state);
+    seasonalPatches = generateSeasonalPatches(state, rng);
+    const agingResult = runOffSeasonAgingAndRegen(state, rng);
+    refillAiRostersFromFreeAgents(state, rng);
+    retiredPlayerNames = agingResult.retiredNames;
+    newRegenCount = agingResult.regenCount;
+  }
+
+  if (state.date.season > prevSeason) {
+    resetAndGenerateSeasonSchedules(state);
+  }
+
+  const newEvent = boardEvaluation.wasFired
+    ? null
+    : rollWeeklyEvent(state, eventTemplates, rng);
+  const miaBriefing = evaluateMiaBriefing(state);
+  state.saveMeta.updatedAtIso = new Date().toISOString();
+
+  return {
+    blockedByEvent: false,
+    newEvent,
+    delegationReports,
+    weeklyMatchResults,
+    boardEvaluation,
+    miaBriefing,
+    seasonPrizes,
+    tierMovements,
+    seasonalPatches,
+    retiredPlayerNames,
+    newRegenCount,
+  };
 }

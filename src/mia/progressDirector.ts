@@ -1,64 +1,91 @@
-// MIA Progress Director — patch meta off-season + directive COUNTER_META
-import { Prng } from '../core/prng';
-import type { DivisionId, WorldState } from '../types';
+import { SeededRng } from '../core/prng';
+import { DIVISION_REGISTRY } from '../divisions';
+import { clamp } from '../divisions/helpers';
+import { DivisionId } from '../types/core';
+import { WorldState } from '../types/worldState';
 
-const DIVISION_NAMES: Record<DivisionId, string> = {
-  moba: 'MOBA', fps: 'Tactical FPS', battle_royale: 'Battle Royale',
-};
-
-function bumpPatch(patch: string): string {
-  const m = patch.match(/^v(\d+)\.(\d+)$/i);
-  if (!m) return 'v1.1';
-  const major = parseInt(m[1], 10);
-  const minor = parseInt(m[2], 10) + 1;
-  return minor >= 10 ? `v${major + 1}.0` : `v${major}.${minor}`;
+export interface PatchNoteSummary {
+  divisionId: DivisionId;
+  newPatchVersion: string;
+  nerfedTactic: string;
+  buffedTactic: string;
+  reason: string;
 }
 
-export function applyOffSeasonPatch(state: WorldState, prng: Prng): string[] {
-  const notes: string[] = [];
-  const profile = state.mia.playerProfile;
-
-  for (const div of Object.keys(state.divisionMeta) as DivisionId[]) {
-    const meta = state.divisionMeta[div];
-    const oldPatch = meta.activePatch;
-    meta.activePatch = bumpPatch(oldPatch);
-    meta.lastPatchSeason = state.date.season;
-
-    const tactics = Object.keys(meta.metaModifiers);
-    for (const tactic of tactics) {
-      meta.metaModifiers[tactic] = Math.round((0.8 + prng.next() * 0.4) * 100) / 100;
-    }
-    notes.push(`Patch ${DIVISION_NAMES[div]} ${oldPatch} → ${meta.activePatch}: meta diacak ulang.`);
-
-    const winRate = profile.recentWinRateByDiv[div];
-    const fav = profile.preferredStyleByDiv[div];
-    if (winRate !== undefined && winRate > 0.75 && fav && fav in meta.metaModifiers) {
-      const nerfed = Math.round((0.75 + prng.next() * 0.1) * 100) / 100;
-      meta.metaModifiers[fav] = nerfed;
-      const buffed: string[] = [];
-      for (const tactic of tactics) {
-        if (tactic === fav) continue;
-        meta.metaModifiers[tactic] = Math.round(
-          Math.min(1.25, meta.metaModifiers[tactic] + 0.05 + prng.next() * 0.1) * 100) / 100;
-        buffed.push(tactic);
-      }
-      state.mia.activeDirectives.push({
-        id: `directive-counter-meta-${div}-s${state.date.season}`,
-        type: 'COUNTER_META', targetDivision: div,
-        reason: `Win rate ${(winRate * 100).toFixed(0)}% di ${DIVISION_NAMES[div]} dengan taktik "${fav}" memicu penyeimbangan meta.`,
-        triggerSeason: state.date.season, triggerWeek: state.date.week, status: 'EXECUTED',
-      });
-      notes.push(
-        `MIA mendeteksi dominasi: taktik "${fav}" di ${DIVISION_NAMES[div]} di-nerf ke modifier ${nerfed.toFixed(2)}, `
-        + `taktik lain (${buffed.join(', ')}) di-buff. Saatnya gaya cadangan.`);
-    } else {
-      const best = tactics.sort((a, b) => meta.metaModifiers[b] - meta.metaModifiers[a])[0];
-      if (best) {
-        notes.push(`Taktik terkuat patch ini di ${DIVISION_NAMES[div]}: "${best}" (modifier ${meta.metaModifiers[best].toFixed(2)}).`);
+export function evaluateProgressDirectives(state: WorldState): void {
+  const { mia, date } = state;
+  for (const [divKey, wr] of Object.entries(mia.playerProfile.recentWinRateByDiv)) {
+    const divId = divKey as DivisionId;
+    if (wr !== undefined && wr >= 0.72) {
+      const alreadyArmed = mia.activeDirectives.some(
+        (d) => d.type === 'COUNTER_META' && d.targetDivision === divId && d.status === 'ARMED'
+      );
+      if (!alreadyArmed) {
+        mia.activeDirectives.push({
+          id: `dir_meta_${divId}_s${date.season}`,
+          type: 'COUNTER_META',
+          targetDivision: divId,
+          reason: `Dominasi win rate ${(wr * 100).toFixed(0)}% di ${divId.toUpperCase()} memicu penyesuaian patch.`,
+          status: 'ARMED',
+          triggerSeason: date.season,
+          triggerWeek: 13,
+        });
       }
     }
   }
+}
 
-  state.mia.patchNotes = notes;
-  return notes;
+export function generateSeasonalPatches(
+  state: WorldState,
+  rng: SeededRng
+): PatchNoteSummary[] {
+  const summaries: PatchNoteSummary[] = [];
+  const nextVersion = `v${state.date.season + 1}.0`;
+
+  for (const divId of Object.keys(DIVISION_REGISTRY) as DivisionId[]) {
+    const mod = DIVISION_REGISTRY[divId];
+    const meta = state.divisionMeta[divId];
+    if (!meta) continue;
+
+    const counterDir = state.mia.activeDirectives.find(
+      (d) => d.type === 'COUNTER_META' && d.targetDivision === divId && d.status === 'ARMED'
+    );
+
+    const preferred = state.mia.playerProfile.preferredStyleByDiv[divId];
+    const nerfedTactic =
+      counterDir && preferred && mod.tactics.includes(preferred)
+        ? preferred
+        : rng.pick(mod.tactics) ?? mod.tactics[0];
+
+    const otherTactics = mod.tactics.filter((t) => t !== nerfedTactic);
+    const buffedTactic = rng.pick(otherTactics) ?? mod.tactics[0];
+
+    for (const tactic of mod.tactics) {
+      const prev = meta.metaModifiers[tactic] ?? 1.0;
+      // Tarik sedikit ke normal 1.0 sebelum menerapkan buff/nerf baru
+      let next = prev * 0.6 + 1.0 * 0.4;
+      if (tactic === nerfedTactic) next -= 0.1;
+      if (tactic === buffedTactic) next += 0.1;
+      meta.metaModifiers[tactic] = Number(clamp(next, 0.82, 1.18).toFixed(2));
+    }
+
+    meta.activePatch = nextVersion;
+    meta.lastPatchSeason = state.date.season;
+
+    if (counterDir) {
+      counterDir.status = 'EXECUTED';
+    }
+
+    summaries.push({
+      divisionId: divId,
+      newPatchVersion: nextVersion,
+      nerfedTactic,
+      buffedTactic,
+      reason: counterDir
+        ? `Respons adaptif MIA terhadap dominasi gaya ${nerfedTactic}.`
+        : 'Rotasi keseimbangan meta musiman reguler.',
+    });
+  }
+
+  return summaries;
 }

@@ -1,124 +1,335 @@
-// APEX PROTOCOL — Player Career: alokasi energi mingguan & pensiun jadi manajer
-import type { StaffEntity, WorldState } from '../types';
+import { DIVISION_REGISTRY } from '../divisions';
+import { clamp } from '../divisions/helpers';
+import { getAbsoluteWeek } from '../mia/eventDirector';
+import { DivisionId, OrgId, ProgressionTier } from '../types/core';
+import {
+  PlayerCareerState,
+  PlayerWeeklyActionType,
+  RetireToManagerOptions,
+} from '../types/playerCareer';
+import { OrganizationEntity, WorldState } from '../types/worldState';
+import { createInitialBoardState } from './boardEngine';
+import { getPlayerAverageStat } from './orgOperations';
+import { applyPotentialDrivenGrowth, generateProceduralPlayer } from './playerGenerator';
+import { SeededRng } from './prng';
 
-const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
-const round2 = (v: number): number => Math.round(v * 100) / 100;
-const fmt = (n: number): string => n.toLocaleString('id-ID');
-
-export function applyWeeklyAllocation(state: WorldState): string[] {
-  const messages: string[] = [];
-  if (state.activeMode !== 'PLAYER_CAREER' || !state.controlledPlayerId) return messages;
-  const player = state.players[state.controlledPlayerId];
-  if (!player || player.isRetired) return messages;
-  const career = state.playerCareer;
-
-  // Batasi total alokasi ke slot energi yang tersedia.
-  let remaining = career.energySlots;
-  const take = (wanted: number): number => {
-    const used = clamp(Math.floor(wanted), 0, remaining);
-    remaining -= used;
-    return used;
-  };
-  const mechanicsSlots = take(career.allocation.mechanicsTraining);
-  const vodSlots = take(career.allocation.vodReview);
-  const streamingSlots = take(career.allocation.streaming);
-  const restSlots = take(career.allocation.rest);
-
-  // Latihan mekanik: naik mendekati potential, makin dekat makin lambat.
-  if (mechanicsSlots > 0) {
-    const gain = mechanicsSlots * Math.max(0.15, (player.potential - player.stats.mechanics) / 22);
-    player.stats.mechanics = round2(clamp(player.stats.mechanics + gain, 1, 99));
-    messages.push(`Latihan mekanik ${mechanicsSlots} slot: Mechanics naik ke ${player.stats.mechanics}.`);
-  }
-  // Review VOD: macro + sedikit composure.
-  if (vodSlots > 0) {
-    const gain = vodSlots * Math.max(0.15, (player.potential - player.stats.macro) / 22);
-    player.stats.macro = round2(clamp(player.stats.macro + gain, 1, 99));
-    player.stats.composure = round2(clamp(player.stats.composure + vodSlots * 0.2, 1, 99));
-    messages.push(`Review VOD ${vodSlots} slot: Macro naik ke ${player.stats.macro}.`);
-  }
-  // Streaming: brand pribadi + pemasukan.
-  let streamingIncome = 0;
-  if (streamingSlots > 0) {
-    career.personalBrand = clamp(
-      career.personalBrand + streamingSlots * (1 + player.reputation / 40), 0, 100,
-    );
-    streamingIncome = streamingSlots * Math.round(50 + career.personalBrand * 4);
-    messages.push(
-      `Streaming ${streamingSlots} slot: brand pribadi ${Math.round(career.personalBrand)}, pemasukan ${fmt(streamingIncome)}.`,
-    );
-  }
-  // Istirahat & stamina.
-  player.stamina = clamp(player.stamina - 4 + restSlots * 9, 0, 100);
-  if (restSlots === 0) {
-    player.stamina = clamp(player.stamina - 12, 0, 100);
-    player.morale = clamp(player.morale - 5, 0, 100);
-    messages.push('Kamu tidak istirahat sama sekali minggu ini — stamina dan morale anjlok. MIA memperingatkan risiko burnout.');
-  } else if (player.stamina < 35) {
-    messages.push(`Stamina tinggal ${Math.round(player.stamina)}. Pertimbangkan slot istirahat lebih banyak.`);
-  }
-
-  // Pemasukan mingguan: gaji org + streaming.
-  career.weeklyIncome = player.weeklySalary + streamingIncome;
-  messages.push(`Pemasukan minggu ini: gaji ${fmt(player.weeklySalary)} + streaming ${fmt(streamingIncome)} = ${fmt(career.weeklyIncome)}.`);
-  return messages;
+export interface PlayerTransferOffer {
+  orgId: OrgId;
+  orgName: string;
+  shortCode: string;
+  tier: ProgressionTier;
+  offeredSalary: number;
+  signingBonus: number;
+  eligible: boolean;
+  requirementNote: string;
 }
 
-export function retireToManager(state: WorldState): string {
-  if (!state.controlledPlayerId) return 'Tidak ada pemain yang kamu kendalikan.';
+export function createInitialPlayerCareerState(): PlayerCareerState {
+  return {
+    maxWeeklyEnergy: 3,
+    remainingEnergy: 3,
+    personalWealth: 4500,
+    weeklyActionLogs: [],
+    retiredFromPlayerId: null,
+  };
+}
+
+export function processWeeklyPlayerCareerReset(state: WorldState): void {
+  if (state.activeMode !== 'PLAYER_CAREER' || !state.controlledPlayerId) return;
+
   const player = state.players[state.controlledPlayerId];
-  if (!player) return 'Pemain tidak ditemukan.';
-  if (player.isRetired) return `${player.name} sudah pensiun.`;
+  if (player && !player.isRetired) {
+    state.playerCareer.personalWealth += player.weeklySalary;
+  }
+
+  state.playerCareer.remainingEnergy = state.playerCareer.maxWeeklyEnergy;
+  state.playerCareer.weeklyActionLogs = [];
+}
+
+export function performPlayerWeeklyAction(
+  state: WorldState,
+  action: PlayerWeeklyActionType,
+  rng: SeededRng
+): string {
+  if (state.activeMode !== 'PLAYER_CAREER' || !state.controlledPlayerId) {
+    throw new Error('Aksi ini hanya tersedia di mode Player Career.');
+  }
+
+  const player = state.players[state.controlledPlayerId];
+  if (!player || player.isRetired) {
+    throw new Error('Karakter pemain tidak ditemukan atau sudah pensiun.');
+  }
+
+  if (state.playerCareer.remainingEnergy <= 0) {
+    throw new Error('Energi mingguan habis. Tekan Continue untuk masuk pekan berikutnya.');
+  }
+
+  if (action !== 'REST' && player.stamina < 15) {
+    throw new Error('Stamina terlalu rendah (<15%). Ambil aksi Istirahat terlebih dahulu.');
+  }
+
+  state.playerCareer.remainingEnergy -= 1;
+  const prof = state.mia.playerProfile;
+  player.lastStatGains = {};
+  let summary = '';
+
+  switch (action) {
+    case 'TRAIN_MECHANICS': {
+      const gains = applyPotentialDrivenGrowth(
+        player,
+        ['mechanics', 'consistency', 'composure'],
+        75,
+        rng
+      );
+      player.stamina = clamp(player.stamina - 14, 0, 100);
+      prof.discipline = clamp(prof.discipline + 0.02, 0, 1);
+
+      const gainText = Object.entries(gains)
+        .map(([k, v]) => `${k.toUpperCase()} +${v}`)
+        .join(', ');
+
+      summary = gainText
+        ? `Latihan Mekanik menembus potensi! ${gainText} (XP ${player.xp ?? 0}%, Stamina -14).`
+        : `Latihan Mekanik menambah XP potensi (${player.xp ?? 0}/100, Stamina -14).`;
+      break;
+    }
+
+    case 'REVIEW_VOD': {
+      const gains = applyPotentialDrivenGrowth(
+        player,
+        ['macro', 'composure', 'synergy'],
+        78,
+        rng
+      );
+      player.stamina = clamp(player.stamina - 9, 0, 100);
+      prof.discipline = clamp(prof.discipline + 0.03, 0, 1);
+
+      const gainText = Object.entries(gains)
+        .map(([k, v]) => `${k.toUpperCase()} +${v}`)
+        .join(', ');
+
+      summary = gainText
+        ? `Review VOD & Analisis MIA sukses! ${gainText} (XP ${player.xp ?? 0}%, Stamina -9).`
+        : `Review VOD memperdalam pemahaman makro (XP ${player.xp ?? 0}/100, Stamina -9).`;
+      break;
+    }
+
+    case 'STREAMING': {
+      const payout = Math.round(450 + player.reputation * 22 + rng.nextInt(50, 350));
+      const repGain = rng.nextInt(2, 4);
+
+      state.playerCareer.personalWealth += payout;
+      player.reputation = clamp(player.reputation + repGain, 0, 100);
+      player.stamina = clamp(player.stamina - 11, 0, 100);
+      player.morale = clamp(player.morale + 3, 0, 100);
+      applyPotentialDrivenGrowth(player, ['composure', 'synergy'], 22, rng);
+      prof.commercialFocus = clamp(prof.commercialFocus + 0.04, 0, 1);
+
+      summary = `Sesi Live Streaming: +$${payout.toLocaleString('en-US')}, Reputasi +${repGain}, Moral +3 (Stamina -11).`;
+      break;
+    }
+
+    case 'REST': {
+      const staminaGain = rng.nextInt(22, 30);
+      const moraleGain = rng.nextInt(6, 10);
+
+      player.stamina = clamp(player.stamina + staminaGain, 0, 100);
+      player.morale = clamp(player.morale + moraleGain, 0, 100);
+      prof.riskAppetite = clamp(prof.riskAppetite - 0.01, 0, 1);
+
+      summary = `Istirahat & Pemulihan Total: Stamina +${staminaGain}, Moral +${moraleGain}.`;
+      break;
+    }
+  }
+
+  state.playerCareer.weeklyActionLogs.unshift({
+    week: state.date.week,
+    action,
+    summary,
+  });
+
+  return summary;
+}
+
+export function getAvailablePlayerTransferOffers(state: WorldState): PlayerTransferOffer[] {
+  if (state.activeMode !== 'PLAYER_CAREER' || !state.controlledPlayerId) return [];
+  const player = state.players[state.controlledPlayerId];
+  if (!player || player.isRetired) return [];
+
+  const ovr = getPlayerAverageStat(player);
+
+  return Object.values(state.organizations)
+    .filter((o) => o.id !== player.orgId && o.activeDivisions.includes(player.division))
+    .map((org) => {
+      const minOvr = org.tier === 1 || org.tier === 4 ? 72 : org.tier === 2 ? 60 : 45;
+      const minRep = org.tier === 1 || org.tier === 4 ? 50 : org.tier === 2 ? 25 : 0;
+      const eligible = ovr >= minOvr && player.reputation >= minRep;
+
+      const offeredSalary =
+        org.tier === 1 || org.tier === 4
+          ? Math.max(2600, Math.round(ovr * 42))
+          : org.tier === 2
+            ? Math.max(1400, Math.round(ovr * 26))
+            : Math.max(650, Math.round(ovr * 14));
+
+      return {
+        orgId: org.id,
+        orgName: org.name,
+        shortCode: org.shortCode,
+        tier: org.tier,
+        offeredSalary,
+        signingBonus: offeredSalary * 2,
+        eligible,
+        requirementNote: eligible
+          ? 'Memenuhi syarat rekrutmen'
+          : `Butuh OVR >= ${minOvr} & Reputasi >= ${minRep}`,
+      };
+    })
+    .sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.offeredSalary - a.offeredSalary);
+}
+
+export function transferPlayerToOrg(state: WorldState, targetOrgId: OrgId): void {
+  if (state.activeMode !== 'PLAYER_CAREER' || !state.controlledPlayerId) {
+    throw new Error('Hanya tersedia di mode Player Career.');
+  }
+  const player = state.players[state.controlledPlayerId];
+  if (!player || player.isRetired) throw new Error('Atlet tidak aktif.');
+
+  const offer = getAvailablePlayerTransferOffers(state).find((o) => o.orgId === targetOrgId);
+  if (!offer || !offer.eligible) {
+    throw new Error('Belum memenuhi syarat kontrak dari organisasi ini.');
+  }
+
+  if (player.orgId && state.organizations[player.orgId]) {
+    const oldOrg = state.organizations[player.orgId];
+    const oldRoster = oldOrg.rosters[player.division];
+    if (oldRoster) {
+      oldOrg.rosters[player.division] = oldRoster.filter((id) => id !== player.id);
+    }
+  }
+
+  const targetOrg = state.organizations[targetOrgId];
+  const targetRoster = targetOrg.rosters[player.division] ?? [];
+  targetOrg.rosters[player.division] = [...targetRoster, player.id];
+
+  player.orgId = targetOrgId;
+  player.weeklySalary = offer.offeredSalary;
+  player.contractWeeksLeft = 28;
+  player.morale = clamp(player.morale + 10, 0, 100);
+  state.playerCareer.personalWealth += offer.signingBonus;
+  state.controlledOrgId = targetOrgId;
+}
+
+export function retirePlayerToManager(
+  state: WorldState,
+  options: RetireToManagerOptions,
+  rng: SeededRng
+): void {
+  if (state.activeMode !== 'PLAYER_CAREER' || !state.controlledPlayerId) {
+    throw new Error('Transisi pensiun hanya bisa dilakukan dari mode Player Career.');
+  }
+
+  const player = state.players[state.controlledPlayerId];
+  if (!player) throw new Error('Data atlet tidak ditemukan.');
+
+  const formerOrgId = player.orgId;
+  const formerDiv = player.division;
 
   player.isRetired = true;
-  const org = player.orgId ? state.organizations[player.orgId] : undefined;
-  if (org) {
-    const roster = org.rosters[player.division];
-    if (roster) org.rosters[player.division] = roster.filter((id) => id !== player.id);
-    // Organisasi tempat ia bermain kini jadi organisasi yang kamu manajeri.
-    state.controlledOrgId = org.id;
-  }
   player.orgId = null;
   player.contractWeeksLeft = 0;
 
-  state.activeMode = 'MANAGER_CAREER';
-  state.board = {
-    ceoTrust: 60,
-    graceWeeksLeft: 8,
-    ultimatum: null,
-    seasonWins: 0,
-    seasonMatches: 0,
-    fired: false,
-  };
-  state.jobOffers = [];
-
-  let extra = '';
-  if (Math.random() < 0.5) {
-    const toStaffStat = (v: number): number => clamp(Math.round(v / 5), 1, 20);
-    const staff: StaffEntity = {
-      id: `staff-retired-${player.id}`,
-      name: player.name,
-      age: player.age,
-      role: 'ASSISTANT_MANAGER',
-      orgId: null,
-      assignedDivision: null,
-      specialty: player.division,
-      weeklySalary: 400,
-      contractWeeksLeft: 0,
-      stats: {
-        administration: toStaffStat(player.stats.macro),
-        manManagement: toStaffStat(player.stats.synergy),
-        tacticalExecution: toStaffStat(player.stats.mechanics),
-      },
-      traits: ['CALM_UNDER_PRESSURE'],
-      formerPlayerId: player.id,
-    };
-    state.staff[staff.id] = staff;
-    extra = ' Namamu juga masuk bursa asisten manajer — pengalamanmu dihargai pasar.';
+  if (formerOrgId && state.organizations[formerOrgId]) {
+    const oldOrg = state.organizations[formerOrgId];
+    const divRoster = oldOrg.rosters[formerDiv];
+    if (divRoster) {
+      oldOrg.rosters[formerDiv] = divRoster.filter((id) => id !== player.id);
+    }
   }
 
-  const orgName = org ? org.name : 'organisasimu';
-  const message = `${player.name} resmi pensiun sebagai pemain dan beralih menjadi manajer ${orgName}. CEO memberi masa tenggang 8 minggu.${extra}`;
-  state.log.push(message);
-  return message;
+  let targetOrgId: OrgId;
+
+  if (options.path === 'TAKEOVER_CURRENT_ORG' && formerOrgId && state.organizations[formerOrgId]) {
+    targetOrgId = formerOrgId;
+  } else {
+    const divId: DivisionId = options.startingDivision ?? formerDiv;
+    const mod = DIVISION_REGISTRY[divId];
+    const newOrgId: OrgId = `org_legacy_${state.date.season}_${rng.nextInt(100, 999)}`;
+    const seedCapital = Math.max(30000, state.playerCareer.personalWealth + 20000);
+
+    const starterIds: string[] = [];
+    mod.roles.forEach((role, idx) => {
+      const pId = `plr_leg_${newOrgId}_${idx}`;
+      state.players[pId] = generateProceduralPlayer({
+        id: pId,
+        division: divId,
+        role,
+        orgId: newOrgId,
+        tier: 3,
+        rng,
+      });
+      starterIds.push(pId);
+    });
+
+    const newOrg: OrganizationEntity = {
+      id: newOrgId,
+      name: options.newOrgName?.trim() || `${player.name.split(' ')[0]} Dynasty`,
+      shortCode: (options.newOrgCode?.trim() || 'DYN').toUpperCase().slice(0, 4),
+      tier: 3,
+      budget: seedCapital,
+      brandReputation: clamp(Math.round(player.reputation * 0.7) + 15, 20, 85),
+      activeDivisions: [divId],
+      rosters: { [divId]: starterIds },
+      staffIds: [],
+      delegation: {
+        [divId]: {
+          trainingSchedule: 'PLAYER',
+          scrimBooking: 'PLAYER',
+          mediaResponses: 'PLAYER',
+          minorContracts: 'PLAYER',
+          matchControl: 'PLAYER',
+        },
+      },
+      facilities: {
+        gamingHouseLevel: 1,
+        analystLabLevel: 1,
+        psychologistLevel: 0,
+        mediaStudioLevel: 1,
+      },
+      sponsors: [
+        {
+          id: `sp_${newOrgId}_1`,
+          name: 'Legacy Alumni Sponsor',
+          weeklyPayout: 3600,
+          weeksRemaining: 14,
+          minReputationRequired: 15,
+        },
+      ],
+      rivalRelations: {},
+    };
+
+    state.organizations[newOrgId] = newOrg;
+
+    const leagueId = `lg_${divId}_t3`;
+    const league = state.leagues[leagueId];
+    if (league && !league.participatingOrgs.includes(newOrgId)) {
+      league.participatingOrgs.push(newOrgId);
+      league.standings[newOrgId] = { wins: 0, losses: 0, points: 0 };
+    }
+
+    targetOrgId = newOrgId;
+  }
+
+  const targetOrg = state.organizations[targetOrgId];
+  const absWeek = getAbsoluteWeek(state.date);
+
+  state.activeMode = 'MANAGER_CAREER';
+  state.controlledPlayerId = null;
+  state.controlledOrgId = targetOrgId;
+  state.playerCareer.retiredFromPlayerId = player.id;
+  state.playerCareer.weeklyActionLogs = [];
+
+  state.board = createInitialBoardState(targetOrg.tier, absWeek);
+  state.board.managerReputation = clamp(Math.round(player.reputation * 0.85) + 15, 35, 95);
+  state.board.ceoTrust = 75;
 }
