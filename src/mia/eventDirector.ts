@@ -88,25 +88,36 @@ function evaluateDynamicAmount(
   return Math.round(sign * baseVal * mult);
 }
 
+const MIN_WEEKS_BETWEEN_PROGRESSION_EVENTS = 5;
+
 export function rollWeeklyEvent(
   state: WorldState,
   templates: readonly RandomEventTemplate[],
   rng: SeededRng
 ): HydratedEventInstance | null {
   if (state.pendingEvent || state.board.isUnemployed) return state.pendingEvent;
+  // Event progresi langka tidak mengganggu fase Off-Season
+  if (state.date.phase === 'OFF_SEASON') return null;
 
   const mia = state.mia;
   mia.weeksSinceLastEvent += 1;
 
-  // Peluang muncul naik seiring tensionScore & jeda minggu tanpa event
+  // Jeda minimal 5 minggu agar event tetap terasa langka, berkesan, dan tidak spam
+  if (mia.weeksSinceLastEvent < MIN_WEEKS_BETWEEN_PROGRESSION_EVENTS) {
+    mia.tensionScore = clamp(mia.tensionScore + 2, 0, 100);
+    return null;
+  }
+
+  // Kurva peluang langka & fair (~1-2 event progresi penting per musim 14 minggu)
+  const weeksOverMin = mia.weeksSinceLastEvent - MIN_WEEKS_BETWEEN_PROGRESSION_EVENTS;
   const triggerChance = clamp(
-    0.22 + (mia.tensionScore / 100) * 0.25 + mia.weeksSinceLastEvent * 0.14,
-    0.15,
-    0.92
+    0.08 + weeksOverMin * 0.055 + (mia.tensionScore / 100) * 0.06,
+    0.06,
+    0.42
   );
 
   if (rng.next() > triggerChance) {
-    mia.tensionScore = clamp(mia.tensionScore + 4, 0, 100);
+    mia.tensionScore = clamp(mia.tensionScore + 2, 0, 100);
     return null;
   }
 
@@ -140,8 +151,30 @@ export function rollWeeklyEvent(
 
   if (eligible.length === 0) return null;
 
+  const winRates = Object.values(mia.playerProfile.recentWinRateByDiv).filter(
+    (v): v is number => v !== undefined
+  );
+  const avgWr =
+    winRates.length > 0 ? winRates.reduce((s, v) => s + v, 0) / winRates.length : 0.5;
+  const isStruggling = avgWr < 0.38 || Boolean(org && org.budget < 8000);
+
   const weighted = eligible.map((tpl) => {
     let w = tpl.baseWeight;
+
+    // Prioritaskan event progresi langka (unique / opportunity) agar terasa bermakna
+    if (tpl.conditions?.unique || tpl.category === 'OPPORTUNITY') {
+      w *= 1.35;
+    }
+
+    // Fair-play guard: saat pemain sedang terpuruk, kurangi spam krisis negatif & buka peluang bangkit
+    if (isStruggling) {
+      if (tpl.category === 'FRICTION' || tpl.category === 'HEALTH_BURNOUT') {
+        w *= 0.45;
+      } else if (tpl.category === 'OPPORTUNITY') {
+        w *= 1.4;
+      }
+    }
+
     for (const mod of tpl.dynamicModifiers ?? []) {
       if (mod.condition === 'BUDGET_LOW' && org && org.budget < 12000) w *= mod.multiplyWeight;
       if (mod.condition === 'MORALE_LOW' && avgMorale < 50) w *= mod.multiplyWeight;

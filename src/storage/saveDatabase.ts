@@ -1,6 +1,8 @@
 import Dexie, { Table } from 'dexie';
+import { createInitialGachaDlcState } from '../core/gachaDlcEngine';
 import { createInitialCareerHistoryState } from '../core/leagueEngine';
 import { createInitialPlayerCareerState } from '../core/playerCareerEngine';
+import { GachaAndDlcState } from '../types/gachaDlc';
 import { CURRENT_SCHEMA_VERSION, SaveMetadata, WorldState } from '../types/worldState';
 
 interface SaveSlotRecord {
@@ -11,13 +13,23 @@ interface SaveSlotRecord {
   payload: WorldState;
 }
 
+interface MetaRecord {
+  key: string;
+  value: unknown;
+}
+
 class ApexProtocolDatabase extends Dexie {
   saves!: Table<SaveSlotRecord, string>;
+  meta!: Table<MetaRecord, string>;
 
   constructor() {
     super('ApexProtocolEsportsDB');
     this.version(1).stores({
       saves: 'saveId, updatedAtIso',
+    });
+    this.version(2).stores({
+      saves: 'saveId, updatedAtIso',
+      meta: 'key',
     });
   }
 }
@@ -152,6 +164,9 @@ export function migrateWorldState(raw: Record<string, unknown>): WorldState {
     version = 2;
   }
 
+  if (!working.gachaDlc) {
+    working.gachaDlc = createInitialGachaDlcState();
+  }
   working.schemaVersion = CURRENT_SCHEMA_VERSION;
   return working as unknown as WorldState;
 }
@@ -214,4 +229,49 @@ export async function importSaveFromJson(jsonString: string): Promise<WorldState
 
   await saveWorldState(migrated);
   return migrated;
+}
+
+const GLOBAL_DLC_META_KEY = 'global_gacha_dlc_v1';
+
+export async function loadAccountGachaDlc(): Promise<GachaAndDlcState> {
+  try {
+    const rec = await db.meta.get(GLOBAL_DLC_META_KEY);
+    if (rec && rec.value && typeof rec.value === 'object') {
+      const base = createInitialGachaDlcState();
+      const stored = rec.value as Partial<GachaAndDlcState>;
+      return {
+        ...base,
+        ...stored,
+        ownedTrainers: stored.ownedTrainers ?? {},
+        equippedTrainerIds: Array.isArray(stored.equippedTrainerIds) ? stored.equippedTrainerIds : [],
+        unlockedDlcIds: Array.isArray(stored.unlockedDlcIds) ? stored.unlockedDlcIds : [],
+        scoutedPlayerIds: [],
+      };
+    }
+  } catch {
+    // Fallback cleanly if meta table not yet initialized
+  }
+  return createInitialGachaDlcState();
+}
+
+export async function saveAccountGachaDlc(gachaDlc: GachaAndDlcState): Promise<void> {
+  const accountScoped: GachaAndDlcState = {
+    ...gachaDlc,
+    scoutedPlayerIds: [], // Scouted player IDs are specific to each career world
+  };
+  await db.meta.put({
+    key: GLOBAL_DLC_META_KEY,
+    value: accountScoped,
+  });
+}
+
+export function mergeAccountGachaIntoState(
+  state: WorldState,
+  account: GachaAndDlcState
+): void {
+  const localScouted = state.gachaDlc?.scoutedPlayerIds ?? [];
+  state.gachaDlc = {
+    ...account,
+    scoutedPlayerIds: localScouted,
+  };
 }

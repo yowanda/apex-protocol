@@ -2,7 +2,9 @@ import { MatchLiveModifiers, MatchOutcomeSummary, MatchSessionState } from '../c
 import { NewGameOptions } from '../core/newGameFactory';
 import { FacilityKey, ManualTrainingFocus } from '../core/orgOperations';
 import { WeeklyTickResult } from '../core/timeEngine';
+import { SandboxEditPayload } from '../core/gachaDlcEngine';
 import { MatchDraftState } from '../data/heroPools';
+import { DlcPackId, GachaAndDlcState, GachaBannerId, GachaPullResultItem, StadiumThemeId } from '../types/gachaDlc';
 import { DivisionId, OrgId, PlayerId, StaffId } from '../types/core';
 import { MatchTacticId, PhaseEvaluationResult } from '../types/division';
 import { PlayerWeeklyActionType, RetireToManagerOptions } from '../types/playerCareer';
@@ -41,7 +43,13 @@ export type WorkerCommand =
       payload: { divisionId: DivisionId; awayOrgId: OrgId; homeTactic?: MatchTacticId; draft?: MatchDraftState };
     }
   | { type: 'ADVANCE_MATCH_PHASE'; payload: { overrideHomeTactic?: MatchTacticId; liveModifiers?: MatchLiveModifiers } }
-  | { type: 'ACCEPT_JOB_OFFER'; payload: { offerId: string } };
+  | { type: 'ACCEPT_JOB_OFFER'; payload: { offerId: string } }
+  | { type: 'GACHA_PULL'; payload: { banner: GachaBannerId; count: 1 | 10 } }
+  | { type: 'TOGGLE_EQUIP_TRAINER'; payload: { trainerId: string } }
+  | { type: 'UNLOCK_DLC_PACK'; payload: { packId: DlcPackId } }
+  | { type: 'SET_STADIUM_THEME'; payload: { themeId: StadiumThemeId } }
+  | { type: 'SANDBOX_EDIT'; payload: SandboxEditPayload }
+  | { type: 'GET_ACCOUNT_DLC' };
 
 export interface WorkerRequestEnvelope {
   requestId: string;
@@ -80,6 +88,12 @@ export type WorkerPayloadMap = {
     state: WorldState;
   };
   ACCEPT_JOB_OFFER: { accepted: boolean; state: WorldState };
+  GACHA_PULL: { state: WorldState; results: GachaPullResultItem[] };
+  TOGGLE_EQUIP_TRAINER: WorldState;
+  UNLOCK_DLC_PACK: { state: WorldState; message: string };
+  SET_STADIUM_THEME: WorldState;
+  SANDBOX_EDIT: { state: WorldState; message: string };
+  GET_ACCOUNT_DLC: GachaAndDlcState;
 };
 
 export type WorkerResponseEnvelope =

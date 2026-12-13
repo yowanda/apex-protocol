@@ -11,6 +11,7 @@ import {
 } from './core';
 import { DivisionMetaState, LeagueEntity, PlayerEntity } from './division';
 import { HydratedEventInstance } from './event';
+import { GachaAndDlcState } from './gachaDlc';
 import { CareerHistoryState } from './history';
 import { MiaState } from './mia';
 import { PlayerCareerState } from './playerCareer';
@@ -82,4 +83,5 @@ export interface WorldState {
   mia: MiaState;
   pendingEvent: HydratedEventInstance | null;
   weeklyDelegationLogs: DelegationReport[];
+  gachaDlc?: GachaAndDlcState;
 }

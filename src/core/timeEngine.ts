@@ -4,15 +4,20 @@ import { getAbsoluteWeek, rollWeeklyEvent } from '../mia/eventDirector';
 import {
   evaluateProgressDirectives,
   generateSeasonalPatches,
+  MiaTalentReport,
   PatchNoteSummary,
+  runMiaFairWorldProgression,
+  runMiaSeasonalTalentPipeline,
+  runMiaWeeklyAiDevelopment,
 } from '../mia/progressDirector';
 import { evaluateMiaBriefing } from '../mia/utilityAI';
-import { DivisionId } from '../types/core';
 import { HydratedEventInstance, RandomEventTemplate } from '../types/event';
 import { MiaAdviceItem } from '../types/mia';
 import { DelegationReport, StaffEntity, StaffTrait } from '../types/staff';
 import { WorldState } from '../types/worldState';
+import { DLC_STORY_EVENTS_WORLDS } from '../data/gachaDlcCatalog';
 import { BoardEvaluationResult, evaluateWeeklyBoardConfidence } from './boardEngine';
+import { awardApexGems } from './gachaDlcEngine';
 import {
   archiveSeasonToCareerHistory,
   distributeSeasonPrizes,
@@ -30,8 +35,6 @@ import { SeededRng } from './prng';
 import { runWeeklyStaffDelegations } from './staffDelegation';
 
 const WEEKS_PER_SEASON = 14;
-const REGEN_FIRST_NAMES = ['Aiden', 'Ryu', 'Kael', 'Sora', 'Bima', 'Vex', 'Lukas', 'Nadia', 'Zaki', 'Hana'];
-const REGEN_TAGS = ['Nova', 'Pulse', 'Kuro', 'Apex', 'Volt', 'Drift', 'Echo', 'Zero', 'Flux', 'Rift'];
 const STAFF_TRAITS: readonly StaffTrait[] = [
   'CALM_UNDER_PRESSURE',
   'DISCIPLINARIAN',
@@ -52,6 +55,7 @@ export interface WeeklyTickResult {
   seasonalPatches: PatchNoteSummary[];
   retiredPlayerNames: string[];
   newRegenCount: number;
+  miaTalentReport?: MiaTalentReport | null;
 }
 
 function pruneExpiredFlags(state: WorldState): void {
@@ -178,7 +182,7 @@ function processWeeklyEconomyAndRecovery(state: WorldState): void {
 function runOffSeasonAgingAndRegen(
   state: WorldState,
   rng: SeededRng
-): { retiredNames: string[]; regenCount: number } {
+): { retiredNames: string[]; regenCount: number; talentReport: MiaTalentReport } {
   const retiredNames: string[] = [];
   let regenCount = 0;
 
@@ -243,42 +247,9 @@ function runOffSeasonAgingAndRegen(
     }
   }
 
-  for (const divId of Object.keys(DIVISION_REGISTRY) as DivisionId[]) {
-    const mod = DIVISION_REGISTRY[divId];
-    for (let i = 0; i < 2; i += 1) {
-      const id = `plr_s${state.date.season}_${divId}_${rng.nextInt(1000, 9999)}`;
-      const potential = rng.nextInt(72, 96);
-      const baseStat = rng.nextInt(48, 66);
-
-      state.players[id] = {
-        id,
-        name: `${rng.pick(REGEN_FIRST_NAMES)} "${rng.pick(REGEN_TAGS)}"`,
-        age: rng.nextInt(16, 18),
-        peakAgeRange: divId === 'fps' ? [18, 23] : [20, 26],
-        division: divId,
-        role: rng.pick(mod.roles) ?? mod.roles[0],
-        orgId: null,
-        weeklySalary: rng.nextInt(400, 850),
-        contractWeeksLeft: 0,
-        stats: {
-          mechanics: baseStat + rng.nextInt(0, 8),
-          macro: baseStat - rng.nextInt(0, 6),
-          composure: baseStat,
-          synergy: baseStat,
-          consistency: baseStat,
-        },
-        potential,
-        stamina: 100,
-        morale: 75,
-        reputation: rng.nextInt(10, 30),
-        isRetired: false,
-        traits: ['ROOKIE_PRODIGY'],
-      };
-      regenCount += 1;
-    }
-  }
-
-  return { retiredNames, regenCount };
+  const talentReport = runMiaSeasonalTalentPipeline(state, rng, retiredNames.length);
+  regenCount = talentReport.totalGenerated;
+  return { retiredNames, regenCount, talentReport };
 }
 
 function refillAiRostersFromFreeAgents(state: WorldState, rng: SeededRng): void {
@@ -362,8 +333,10 @@ export function advanceWeek(
 
   pruneExpiredFlags(state);
   const delegationReports = runWeeklyStaffDelegations(state, rng);
+  runMiaWeeklyAiDevelopment(state, rng);
   const weeklyMatchResults = simulateWeeklyLeagueMatches(state, rng);
   processWeeklyEconomyAndRecovery(state);
+  awardApexGems(state, 40);
   const boardEvaluation = state.date.phase === 'OFF_SEASON' ? emptyBoard : evaluateWeeklyBoardConfidence(state, rng);
 
   const enteredOffSeason = advanceCalendar(state);
@@ -374,6 +347,7 @@ export function advanceWeek(
   let seasonalPatches: PatchNoteSummary[] = [];
   let retiredPlayerNames: string[] = [];
   let newRegenCount = 0;
+  let miaTalentReport: MiaTalentReport | null = null;
 
   if (state.date.week === 11) {
     generatePlayoffSemifinals(state);
@@ -412,17 +386,26 @@ export function advanceWeek(
     seasonalPatches = generateSeasonalPatches(state, rng);
     const agingResult = runOffSeasonAgingAndRegen(state, rng);
     refillAiRostersFromFreeAgents(state, rng);
+    runMiaFairWorldProgression(state, rng);
+    awardApexGems(state, 150);
+    if (seasonPrizes.some((p) => p.orgId === state.controlledOrgId && p.placement === 'CHAMPION')) {
+      awardApexGems(state, 500);
+    }
     retiredPlayerNames = agingResult.retiredNames;
     newRegenCount = agingResult.regenCount;
+    miaTalentReport = agingResult.talentReport;
   }
 
   if (state.date.season > prevSeason) {
     resetAndGenerateSeasonSchedules(state);
   }
 
+  const activeTemplates = state.gachaDlc?.unlockedDlcIds.includes('dlc_story_worlds')
+    ? [...eventTemplates, ...DLC_STORY_EVENTS_WORLDS]
+    : eventTemplates;
   const newEvent = boardEvaluation.wasFired
     ? null
-    : rollWeeklyEvent(state, eventTemplates, rng);
+    : rollWeeklyEvent(state, activeTemplates, rng);
   const miaBriefing = evaluateMiaBriefing(state);
   state.saveMeta.updatedAtIso = new Date().toISOString();
 
@@ -438,5 +421,6 @@ export function advanceWeek(
     seasonalPatches,
     retiredPlayerNames,
     newRegenCount,
+    miaTalentReport,
   };
 }

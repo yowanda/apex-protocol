@@ -40,6 +40,14 @@ export interface MiaDirective {
   triggerWeek: number;
 }
 
+export type FairDifficultyTier = 'BALANCED' | 'COMPETITIVE' | 'CHALLENGING' | 'APEX_ELITE';
+
+export interface MiaFairDifficultyState {
+  leagueParityIndex: number; // 0.90 .. 1.25 (drives fair AI club development, NEVER hidden match cheats)
+  tierLabel: FairDifficultyTier;
+  lastAuditSummary: string;
+}
+
 export interface ActiveNarrativeFlag {
   flag: string;
   expiresAtSeason: number;
@@ -57,4 +65,5 @@ export interface MiaState {
   eventCooldowns: Record<EventId, number>;
   completedUniqueEvents: EventId[];
   activeFlags: ActiveNarrativeFlag[];
+  fairDifficulty?: MiaFairDifficultyState;
 }

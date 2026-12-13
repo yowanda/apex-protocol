@@ -5,6 +5,7 @@ import { DivisionMetaState, LeagueEntity, PlayerEntity } from '../types/division
 import { DivisionDelegationConfig, StaffEntity, StaffTrait } from '../types/staff';
 import { CURRENT_SCHEMA_VERSION, OrganizationEntity, WorldState } from '../types/worldState';
 import { createInitialBoardState } from './boardEngine';
+import { createInitialGachaDlcState } from './gachaDlcEngine';
 import {
   createInitialCareerHistoryState,
   resetAndGenerateSeasonSchedules,
@@ -21,6 +22,7 @@ export interface NewGameOptions {
   customOrgCode?: string;
   customPlayerName?: string;
   customPlayerRole?: string;
+  scenarioId?: 'STANDARD' | 'DEBT_RESCUE' | 'WONDERKID_DYNASTY';
 }
 
 const AI_ORGS: readonly { name: string; code: string; tier: ProgressionTier; budget: number }[] = [
@@ -98,12 +100,14 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
   const divisionMeta = generateDivisionMeta();
 
   const userOrgId: OrgId = 'org_user';
+  const isDebtScenario = options.scenarioId === 'DEBT_RESCUE';
+  const isWonderkidScenario = options.scenarioId === 'WONDERKID_DYNASTY';
   const userOrg: OrganizationEntity = {
     id: userOrgId,
-    name: options.customOrgName?.trim() || 'Apex Vanguard',
-    shortCode: (options.customOrgCode?.trim() || 'APX').toUpperCase().slice(0, 4),
-    tier: 3,
-    budget: 35000,
+    name: options.customOrgName?.trim() || (isDebtScenario ? 'Phoenix Rescue' : isWonderkidScenario ? 'Nova Academy' : 'Apex Vanguard'),
+    shortCode: (options.customOrgCode?.trim() || (isDebtScenario ? 'PHX' : isWonderkidScenario ? 'NVA' : 'APX')).toUpperCase().slice(0, 4),
+    tier: isDebtScenario || isWonderkidScenario ? 2 : 3,
+    budget: isDebtScenario ? -38000 : isWonderkidScenario ? 45000 : 35000,
     brandReputation: 25,
     activeDivisions: [options.startingDivision],
     rosters: { [options.startingDivision]: [] },
@@ -196,6 +200,11 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
           isUserWonderkid: isUserAvatar,
         });
 
+        if (isWonderkidScenario && org.id === userOrgId) {
+          entity.age = 17;
+          entity.potential = Math.max(entity.potential, rng.nextInt(88, 95));
+          entity.traits = ['WONDERKID_SCENARIO', 'ROOKIE_PRODIGY'];
+        }
         if (isUserAvatar) {
           controlledPlayerId = pId;
         }
@@ -322,6 +331,7 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
     },
     pendingEvent: null,
     weeklyDelegationLogs: [],
+    gachaDlc: createInitialGachaDlcState(),
   };
 
   resetAndGenerateSeasonSchedules(state);

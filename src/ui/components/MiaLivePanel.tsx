@@ -6,6 +6,7 @@ import { MiaAvatar } from './MiaAvatar';
 interface MiaLivePanelProps {
   briefing: MiaAdviceItem[];
   tensionScore: number;
+  fairDifficultyLabel?: string;
   delegationLogs: DelegationReport[];
   onNavigate?: (tab: 'OVERVIEW' | 'SQUAD' | 'STAFF' | 'MATCH') => void;
 }
@@ -21,6 +22,7 @@ const MOOD_STYLES: Record<MiaMood, string> = {
 export const MiaLivePanel: React.FC<MiaLivePanelProps> = ({
   briefing,
   tensionScore,
+  fairDifficultyLabel = 'BALANCED',
   delegationLogs,
   onNavigate,
 }) => {
@@ -48,8 +50,10 @@ export const MiaLivePanel: React.FC<MiaLivePanelProps> = ({
           </div>
         </div>
         <div className="rounded-xl border border-sky-400/40 bg-slate-950/80 px-2.5 py-1 text-right">
-          <span className="block text-[9px] font-bold text-sky-300 uppercase">Hype</span>
-          <span className="font-mono text-xs font-black text-yellow-300">{tensionScore}/100</span>
+          <span className="block text-[9px] font-bold text-sky-300 uppercase">
+            {fairDifficultyLabel.replace('_', ' ')}
+          </span>
+          <span className="font-mono text-xs font-black text-yellow-300">Hype {tensionScore}</span>
         </div>
       </div>
 

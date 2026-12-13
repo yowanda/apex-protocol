@@ -1,21 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MatchLiveModifiers, MatchOutcomeSummary, MatchSessionState } from '../core/matchEngine';
-import { FacilityKey, ManualTrainingFocus } from '../core/orgOperations';
+import { SandboxEditPayload } from '../core/gachaDlcEngine';
+import { FacilityKey, getPlayerAverageStat, ManualTrainingFocus } from '../core/orgOperations';
 import { WeeklyTickResult } from '../core/timeEngine';
 import { autoCompleteDraft, getDefaultPoolForDivision, MatchDraftState } from '../data/heroPools';
 import { DIVISION_REGISTRY } from '../divisions';
 import { DivisionId, GameMode, OrgId, PlayerId, StaffId } from '../types/core';
+import { DlcPackId, GachaAndDlcState, GachaBannerId, GachaPullResultItem, StadiumThemeId } from '../types/gachaDlc';
 import { MatchTacticId, PlayerEntity } from '../types/division';
 import { PlayerWeeklyActionType, RetireToManagerOptions } from '../types/playerCareer';
 import { DivisionDelegationConfig } from '../types/staff';
 import { WorldState } from '../types/worldState';
 import { simBridge } from '../worker/workerBridge';
+import { GachaDlcPlazaView } from './components/GachaDlcPlazaView';
 import { InboxOverviewView } from './components/InboxOverviewView';
 import { LeagueStandingsView } from './components/LeagueStandingsView';
 import { MarketAndOpsView } from './components/MarketAndOpsView';
 import { MatchCenterView } from './components/MatchCenterView';
 import { MiaLivePanel } from './components/MiaLivePanel';
 import { MiaMemoryProfileView } from './components/MiaMemoryProfileView';
+import { OnlineLeaderboardView } from './components/OnlineLeaderboardView';
 import { PlayerCareerHub } from './components/PlayerCareerHub';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { PwaInstallButton } from './components/PwaInstallButton';
@@ -26,8 +30,9 @@ import { SquadView } from './components/SquadView';
 import { StadiumCampusHub } from './components/StadiumCampusHub';
 import { StaffDelegationView } from './components/StaffDelegationView';
 import { TeamCrest } from './components/TeamCrest';
+import { TrophyCeremonyData, TrophyCeremonyModal } from './components/TrophyCeremonyModal';
 
-type ActiveTab = 'CAMPUS' | 'OVERVIEW' | 'SQUAD' | 'LEAGUE' | 'STAFF' | 'MARKET' | 'MATCH' | 'MIA_PROFILE';
+type ActiveTab = 'CAMPUS' | 'OVERVIEW' | 'SQUAD' | 'LEAGUE' | 'STAFF' | 'MARKET' | 'MATCH' | 'MIA_PROFILE' | 'GACHA_DLC' | 'LEADERBOARD';
 
 export const CommandCenterApp: React.FC = () => {
   const [world, setWorld] = useState<WorldState | null>(null);
@@ -40,6 +45,8 @@ export const CommandCenterApp: React.FC = () => {
     tick: WeeklyTickResult;
   } | null>(null);
   const [showSaveManager, setShowSaveManager] = useState(false);
+  const [activeCeremony, setActiveCeremony] = useState<TrophyCeremonyData | null>(null);
+  const [lastPullResults, setLastPullResults] = useState<GachaPullResultItem[] | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmNewCareer, setConfirmNewCareer] = useState(false);
@@ -52,6 +59,22 @@ export const CommandCenterApp: React.FC = () => {
   const [orgName, setOrgName] = useState('Apex Vanguard');
   const [orgCode, setOrgCode] = useState('APX');
   const [playerName, setPlayerName] = useState('Raka "Apex"');
+  const [scenarioId, setScenarioId] = useState<'STANDARD' | 'DEBT_RESCUE' | 'WONDERKID_DYNASTY'>('STANDARD');
+  const [accountDlc, setAccountDlc] = useState<GachaAndDlcState | null>(null);
+
+  useEffect(() => {
+    if (world) return;
+    let mounted = true;
+    simBridge
+      .getAccountDlc()
+      .then((dlc) => {
+        if (mounted) setAccountDlc(dlc);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [world]);
 
   useEffect(() => {
     let mounted = true;
@@ -121,6 +144,7 @@ export const CommandCenterApp: React.FC = () => {
         customOrgName: orgName,
         customOrgCode: orgCode,
         customPlayerName: playerName,
+        scenarioId: mode === 'MANAGER_CAREER' ? scenarioId : 'STANDARD',
       });
       try { window.sessionStorage.removeItem('apex_skip_autoload'); } catch { /* ignore */ }
       setWorld(next);
@@ -143,6 +167,29 @@ export const CommandCenterApp: React.FC = () => {
 
       if (hasOffSeasonReport) {
         setSeasonSummary({ season: state.date.season, tick });
+        const userChampPrize = tick.seasonPrizes.find(
+          (p) => p.orgId === state.controlledOrgId && p.placement === 'CHAMPION'
+        );
+        if (userChampPrize) {
+          const champOrg = state.organizations[userChampPrize.orgId];
+          const lg = state.leagues[userChampPrize.leagueId];
+          const mvp = (champOrg?.rosters[userChampPrize.division] ?? [])
+            .map((id) => state.players[id])
+            .filter((p): p is PlayerEntity => Boolean(p) && !p.isRetired)
+            .sort((a, b) => getPlayerAverageStat(b) - getPlayerAverageStat(a))[0] ?? null;
+
+          setActiveCeremony({
+            season: state.date.season,
+            division: userChampPrize.division,
+            tier: userChampPrize.tier,
+            leagueName: lg?.name ?? `${DIVISION_REGISTRY[userChampPrize.division].displayName} Circuit`,
+            orgId: userChampPrize.orgId,
+            orgName: champOrg?.name ?? 'Your Team',
+            orgShortCode: champOrg?.shortCode ?? 'APX',
+            prizeMoney: userChampPrize.prizeMoney,
+            mvpPlayer: mvp,
+          });
+        }
       }
     });
 
@@ -257,6 +304,38 @@ export const CommandCenterApp: React.FC = () => {
       setWorld(res.state);
     });
 
+  const handleGachaPull = (banner: GachaBannerId, count: 1 | 10) =>
+    runAction(async () => {
+      const res = await simBridge.pullGacha(banner, count);
+      setWorld(res.state);
+      setLastPullResults(res.results);
+    });
+
+  const handleToggleEquipTrainer = (trainerId: string) =>
+    runAction(async () => {
+      setWorld(await simBridge.toggleEquipTrainer(trainerId));
+    });
+
+  const handleUnlockDlc = (packId: DlcPackId) =>
+    runAction(async () => {
+      const res = await simBridge.unlockDlcPack(packId);
+      setWorld(res.state);
+      setToastMsg(res.message);
+    });
+
+  const handleSetStadiumTheme = (themeId: StadiumThemeId) =>
+    runAction(async () => {
+      setWorld(await simBridge.setStadiumTheme(themeId));
+      setToastMsg(`Tema Stadium diubah ke ${themeId.replace('_', ' ')}!`);
+    });
+
+  const handleSandboxEdit = (payload: SandboxEditPayload) =>
+    runAction(async () => {
+      const res = await simBridge.sandboxEdit(payload);
+      setWorld(res.state);
+      setToastMsg(res.message);
+    });
+
   const handleAcceptJobOffer = (offerId: string) =>
     runAction(async () => {
       const res = await simBridge.acceptJobOffer(offerId);
@@ -273,7 +352,7 @@ export const CommandCenterApp: React.FC = () => {
               <TeamCrest orgId="org_user" shortCode={orgCode || 'APX'} size={58} />
               <div>
                 <span className="-skew-x-6 inline-block rounded bg-gradient-to-r from-yellow-300 to-amber-500 px-2.5 py-0.5 font-mono text-[10px] font-black text-slate-950 uppercase shadow">
-                  ESPORTS SUPERSTARS · v7.0
+                  ESPORTS SUPERSTARS · v8.2
                 </span>
                 <h1 className="mt-1 bg-gradient-to-b from-white via-yellow-100 to-amber-300 bg-clip-text text-3xl font-black italic tracking-tight text-transparent drop-shadow">
                   APEX PROTOCOL
@@ -340,6 +419,38 @@ export const CommandCenterApp: React.FC = () => {
                 <option value="battle_royale">Battle Royale Squad</option>
               </select>
             </div>
+
+            {mode === 'MANAGER_CAREER' && (() => {
+              const debtUnlocked = accountDlc?.unlockedDlcIds.includes('dlc_scenario_bankrupt') ?? false;
+              const rookieUnlocked = accountDlc?.unlockedDlcIds.includes('dlc_scenario_rookie') ?? false;
+              return (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-400">
+                    Skenario / Challenge Pack (Buka di DLC Store pakai 💎 Gems)
+                  </label>
+                  <select
+                    value={
+                      (scenarioId === 'DEBT_RESCUE' && !debtUnlocked) ||
+                      (scenarioId === 'WONDERKID_DYNASTY' && !rookieUnlocked)
+                        ? 'STANDARD'
+                        : scenarioId
+                    }
+                    onChange={(e) =>
+                      setScenarioId(e.target.value as 'STANDARD' | 'DEBT_RESCUE' | 'WONDERKID_DYNASTY')
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-sm text-white"
+                  >
+                    <option value="STANDARD">Standard Career (Tier 3 · $35,000)</option>
+                    <option value="DEBT_RESCUE" disabled={!debtUnlocked}>
+                      {debtUnlocked ? '✓ ' : '🔒 '}DLC Scenario: Debt Rescue (Tier 2 · -$38,000 Hardcore)
+                    </option>
+                    <option value="WONDERKID_DYNASTY" disabled={!rookieUnlocked}>
+                      {rookieUnlocked ? '✓ ' : '🔒 '}DLC Scenario: Wonderkid Dynasty (Tier 2 · All-17yo)
+                    </option>
+                  </select>
+                </div>
+              );
+            })()}
 
             {mode === 'MANAGER_CAREER' ? (
               <div className="grid grid-cols-3 gap-3">
@@ -551,6 +662,8 @@ export const CommandCenterApp: React.FC = () => {
         { id: 'LEAGUE', icon: '🏆', label: 'League Colosseum' },
         { id: 'MARKET', icon: '🏢', label: 'Transfer & Sponsor' },
         { id: 'STAFF', icon: '⚙', label: 'Coach HQ & Staff' },
+        { id: 'LEADERBOARD', icon: '🌐', label: 'Global Leaderboard' },
+        { id: 'GACHA_DLC', icon: '🎰', label: 'Gacha & DLC Plaza' },
         { id: 'MIA_PROFILE', icon: '🔬', label: 'MIA & Trophy Hall' },
       ]
     : [
@@ -558,6 +671,8 @@ export const CommandCenterApp: React.FC = () => {
         { id: 'OVERVIEW', icon: '🏠', label: 'GH & My Player' },
         { id: 'MATCH', icon: '⚡', label: 'Main Arena', badge: matchSession ? 'LIVE' : undefined },
         { id: 'LEAGUE', icon: '🏆', label: 'League Colosseum' },
+        { id: 'LEADERBOARD', icon: '🌐', label: 'Global Leaderboard' },
+        { id: 'GACHA_DLC', icon: '🎰', label: 'Gacha & DLC Plaza' },
         { id: 'MIA_PROFILE', icon: '🔬', label: 'MIA & Trophy Hall' },
       ];
 
@@ -665,6 +780,18 @@ export const CommandCenterApp: React.FC = () => {
                 </div>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('GACHA_DLC')}
+              title="Buka Gacha & DLC Plaza"
+              className="flex items-center gap-1.5 rounded-full border border-sky-400/60 bg-slate-950/85 px-3 py-1 text-xs hover:border-yellow-300"
+            >
+              <span>💎</span>
+              <span className="font-mono font-black text-sky-300">
+                {(world.gachaDlc?.apexGems ?? 0).toLocaleString('en-US')}
+              </span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -847,13 +974,71 @@ export const CommandCenterApp: React.FC = () => {
               </div>
             )}
 
-            {activeTab === 'MIA_PROFILE' && <MiaMemoryProfileView state={world} />}
+            {activeTab === 'LEADERBOARD' && <OnlineLeaderboardView state={world} />}
+
+            {activeTab === 'GACHA_DLC' && (
+              <GachaDlcPlazaView
+                state={world}
+                busy={busy}
+                lastPullResults={lastPullResults}
+                onClearPullResults={() => setLastPullResults(null)}
+                onPullGacha={handleGachaPull}
+                onToggleEquipTrainer={handleToggleEquipTrainer}
+                onUnlockDlc={handleUnlockDlc}
+                onSetStadiumTheme={handleSetStadiumTheme}
+                onSandboxEdit={handleSandboxEdit}
+                onPreviewCeremony={() => {
+                  const targetOrg = org ?? Object.values(world.organizations)[0];
+                  const div = targetOrg?.activeDivisions[0] ?? 'moba';
+                  const mvp = (targetOrg?.rosters[div] ?? [])
+                    .map((id) => world.players[id])
+                    .filter((p): p is PlayerEntity => Boolean(p) && !p.isRetired)
+                    .sort((a, b) => getPlayerAverageStat(b) - getPlayerAverageStat(a))[0] ?? null;
+                  setActiveCeremony({
+                    season: world.date.season,
+                    division: div,
+                    tier: targetOrg?.tier ?? 1,
+                    leagueName: `${DIVISION_REGISTRY[div].displayName} Showcase Ceremony`,
+                    orgId: targetOrg?.id ?? 'org_user',
+                    orgName: targetOrg?.name ?? 'Apex Vanguard',
+                    orgShortCode: targetOrg?.shortCode ?? 'APX',
+                    prizeMoney: 100000,
+                    mvpPlayer: mvp,
+                  });
+                }}
+              />
+            )}
+
+            {activeTab === 'MIA_PROFILE' && (
+              <MiaMemoryProfileView
+                state={world}
+                onReplayTrophy={(trp) => {
+                  const tOrg = world.organizations[trp.orgId];
+                  const mvp = (tOrg?.rosters[trp.division] ?? [])
+                    .map((id) => world.players[id])
+                    .filter((p): p is PlayerEntity => Boolean(p) && !p.isRetired)
+                    .sort((a, b) => getPlayerAverageStat(b) - getPlayerAverageStat(a))[0] ?? null;
+                  setActiveCeremony({
+                    season: trp.season,
+                    division: trp.division,
+                    tier: trp.tier,
+                    leagueName: trp.leagueName,
+                    orgId: trp.orgId,
+                    orgName: trp.orgName,
+                    orgShortCode: tOrg?.shortCode ?? 'APX',
+                    prizeMoney: trp.prizeMoney,
+                    mvpPlayer: mvp,
+                  });
+                }}
+              />
+            )}
           </div>
 
           <div className="xl:col-span-3">
             <MiaLivePanel
               briefing={world.mia.currentBriefing}
               tensionScore={world.mia.tensionScore}
+              fairDifficultyLabel={world.mia.fairDifficulty?.tierLabel ?? 'BALANCED'}
               delegationLogs={world.weeklyDelegationLogs}
               onNavigate={(tab) => setActiveTab(!isManager && (tab === 'STAFF' || tab === 'SQUAD') ? 'OVERVIEW' : tab)}
             />
@@ -891,12 +1076,42 @@ export const CommandCenterApp: React.FC = () => {
         />
       )}
 
-      {seasonSummary && (
+      {seasonSummary && !activeCeremony && (
         <SeasonSummaryModal
           season={seasonSummary.season}
           state={world}
           tick={seasonSummary.tick}
           onClose={() => setSeasonSummary(null)}
+          onWatchCeremony={() => {
+            const champ = seasonSummary.tick.seasonPrizes.find(
+              (p) => p.orgId === world.controlledOrgId && p.placement === 'CHAMPION'
+            );
+            if (!champ) return;
+            const cOrg = world.organizations[champ.orgId];
+            const lg = world.leagues[champ.leagueId];
+            const mvp = (cOrg?.rosters[champ.division] ?? [])
+              .map((id) => world.players[id])
+              .filter((p): p is PlayerEntity => Boolean(p) && !p.isRetired)
+              .sort((a, b) => getPlayerAverageStat(b) - getPlayerAverageStat(a))[0] ?? null;
+            setActiveCeremony({
+              season: seasonSummary.season,
+              division: champ.division,
+              tier: champ.tier,
+              leagueName: lg?.name ?? 'Championship Circuit',
+              orgId: champ.orgId,
+              orgName: cOrg?.name ?? 'Your Team',
+              orgShortCode: cOrg?.shortCode ?? 'APX',
+              prizeMoney: champ.prizeMoney,
+              mvpPlayer: mvp,
+            });
+          }}
+        />
+      )}
+
+      {activeCeremony && (
+        <TrophyCeremonyModal
+          trophy={activeCeremony}
+          onClose={() => setActiveCeremony(null)}
         />
       )}
 

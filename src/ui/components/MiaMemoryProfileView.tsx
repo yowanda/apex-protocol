@@ -4,10 +4,12 @@ import { DIVISION_REGISTRY } from '../../divisions';
 import { DivisionId } from '../../types/core';
 import { PlayoffFinish } from '../../types/history';
 import { MiaDirective, PlayerBehaviorProfile } from '../../types/mia';
+import { TrophyRecord } from '../../types/history';
 import { WorldState } from '../../types/worldState';
 
 interface MiaMemoryProfileViewProps {
   state: WorldState;
+  onReplayTrophy?: (trophy: TrophyRecord) => void;
 }
 
 function deriveMiaArchetype(profile: PlayerBehaviorProfile): {
@@ -88,7 +90,7 @@ const MILESTONE_COLOR: Record<string, string> = {
   CAREER: 'border-purple-500/40 bg-purple-950/20 text-purple-300',
 };
 
-export const MiaMemoryProfileView: React.FC<MiaMemoryProfileViewProps> = ({ state }) => {
+export const MiaMemoryProfileView: React.FC<MiaMemoryProfileViewProps> = ({ state, onReplayTrophy }) => {
   const { mia, board, date, careerHistory } = state;
   const { playerProfile } = mia;
   const userOrg = state.controlledOrgId ? state.organizations[state.controlledOrgId] : null;
@@ -187,6 +189,20 @@ export const MiaMemoryProfileView: React.FC<MiaMemoryProfileViewProps> = ({ stat
             </div>
           </div>
         </div>
+
+        {mia.fairDifficulty && (
+          <div className="mt-4 rounded-xl border border-sky-500/40 bg-sky-950/30 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-black tracking-wider text-sky-300 uppercase">
+                ⚖ MIA Fair-Play Difficulty Engine
+              </span>
+              <span className="rounded bg-yellow-300 px-2 py-0.5 font-mono text-[10px] font-black text-slate-950">
+                {mia.fairDifficulty.tierLabel.replace('_', ' ')} · {mia.fairDifficulty.leagueParityIndex.toFixed(2)}x
+              </span>
+            </div>
+            <p className="mt-1 text-blue-100">{mia.fairDifficulty.lastAuditSummary}</p>
+          </div>
+        )}
 
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           {behaviorAxes.map((axis) => {
@@ -507,8 +523,19 @@ export const MiaMemoryProfileView: React.FC<MiaMemoryProfileViewProps> = ({ stat
                 <div className="mt-1 text-[11px] text-slate-300">
                   Bersama <span className="font-semibold text-cyan-300">{trp.orgName}</span>
                 </div>
-                <div className="mt-2 font-mono text-[11px] text-emerald-400">
-                  Hadiah: +${trp.prizeMoney.toLocaleString('en-US')}
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-emerald-400">
+                    Hadiah: +${trp.prizeMoney.toLocaleString('en-US')}
+                  </span>
+                  {onReplayTrophy && (
+                    <button
+                      type="button"
+                      onClick={() => onReplayTrophy(trp)}
+                      className="rounded-lg bg-amber-400 px-2.5 py-1 text-[10px] font-black text-slate-950 hover:bg-amber-300"
+                    >
+                      🎬 Video
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

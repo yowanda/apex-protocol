@@ -8,6 +8,7 @@ interface SeasonSummaryModalProps {
   state: WorldState;
   tick: WeeklyTickResult;
   onClose: () => void;
+  onWatchCeremony?: () => void;
 }
 
 export const SeasonSummaryModal: React.FC<SeasonSummaryModalProps> = ({
@@ -15,8 +16,10 @@ export const SeasonSummaryModal: React.FC<SeasonSummaryModalProps> = ({
   state,
   tick,
   onClose,
+  onWatchCeremony,
 }) => {
   const userOrgId = state.controlledOrgId;
+  const userWonTrophy = tick.seasonPrizes.some((p) => p.orgId === userOrgId && p.placement === 'CHAMPION');
   const championsAndPrizes = tick.seasonPrizes.filter(
     (p) => p.placement === 'CHAMPION' || p.orgId === userOrgId
   );
@@ -28,12 +31,36 @@ export const SeasonSummaryModal: React.FC<SeasonSummaryModalProps> = ({
           <div className="text-xs font-bold tracking-wider text-cyan-400 uppercase">
             Off-Season Report · MIA World Digest
           </div>
-          <h2 className="mt-0.5 text-xl font-black text-white">
-            Ringkasan Akhir Musim {season}
-          </h2>
+          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-black text-white">
+              Ringkasan Akhir Musim {season}
+            </h2>
+            {userWonTrophy && onWatchCeremony && (
+              <button
+                type="button"
+                onClick={onWatchCeremony}
+                className="bs-btn-gold -skew-x-6 rounded-xl px-3.5 py-1.5 text-xs font-black uppercase"
+              >
+                🎬 Putar Video Selebrasi Trofi
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex-1 space-y-6 overflow-y-auto p-6">
+          {tick.miaTalentReport && (
+            <section className="rounded-xl border border-fuchsia-400/50 bg-fuchsia-950/30 p-4 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-black tracking-wider text-fuchsia-300 uppercase">
+                  🔬 MIA Endless Talent Pipeline
+                </span>
+                <span className="rounded bg-fuchsia-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-fuchsia-200">
+                  +{tick.miaTalentReport.totalGenerated} Rookie · +{tick.miaTalentReport.newStaffCount} Staf
+                </span>
+              </div>
+              <p className="mt-1.5 text-blue-100">{tick.miaTalentReport.summary}</p>
+            </section>
+          )}
           <section>
             <h3 className="mb-2.5 text-xs font-bold tracking-wider text-amber-400 uppercase">
               Juara & Distribusi Hadiah Turnamen

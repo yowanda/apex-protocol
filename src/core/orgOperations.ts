@@ -9,6 +9,7 @@ import {
   SponsorContract,
   WorldState,
 } from '../types/worldState';
+import { getEquippedTrainerBonuses } from './gachaDlcEngine';
 import { SeededRng } from './prng';
 
 export type FacilityKey = keyof OrgFacilities;
@@ -350,12 +351,13 @@ export function runManualDivisionTraining(
   if (roster.length === 0) throw new Error('Tidak ada pemain aktif di divisi ini.');
 
   org.lastManualTrainingAbsWeek[divisionId] = absWeek;
-  const labBonus = 0.05 * org.facilities.analystLabLevel;
+  const trainerBonus = getEquippedTrainerBonuses(state);
+  const labBonus = 0.05 * org.facilities.analystLabLevel + trainerBonus.trainingSuccessBonus;
 
   for (const p of roster) {
     if (focus === 'RECOVERY') {
-      p.stamina = clamp(p.stamina + 18, 0, 100);
-      p.morale = clamp(p.morale + 5, 0, 100);
+      p.stamina = clamp(p.stamina + 18 + trainerBonus.recoveryBonus, 0, 100);
+      p.morale = clamp(p.morale + 5 + trainerBonus.moraleBonus, 0, 100);
     } else if (focus === 'MECHANICS') {
       if (p.stats.mechanics < p.potential && rng.next() < 0.7 + labBonus) {
         p.stats.mechanics = clamp(p.stats.mechanics + 1, 1, p.potential);

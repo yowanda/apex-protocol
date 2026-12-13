@@ -11,6 +11,7 @@ import { OrganizationEntity, WorldState } from '../types/worldState';
 import { createInitialBoardState } from './boardEngine';
 import { getPlayerAverageStat } from './orgOperations';
 import { applyPotentialDrivenGrowth, generateProceduralPlayer } from './playerGenerator';
+import { getEquippedTrainerBonuses } from './gachaDlcEngine';
 import { SeededRng } from './prng';
 
 export interface PlayerTransferOffer {
@@ -70,6 +71,7 @@ export function performPlayerWeeklyAction(
 
   state.playerCareer.remainingEnergy -= 1;
   const prof = state.mia.playerProfile;
+  const trnBonus = getEquippedTrainerBonuses(state);
   player.lastStatGains = {};
   let summary = '';
 
@@ -78,7 +80,7 @@ export function performPlayerWeeklyAction(
       const gains = applyPotentialDrivenGrowth(
         player,
         ['mechanics', 'consistency', 'composure'],
-        75,
+        Math.round(75 * trnBonus.xpMultiplier),
         rng
       );
       player.stamina = clamp(player.stamina - 14, 0, 100);
@@ -98,7 +100,7 @@ export function performPlayerWeeklyAction(
       const gains = applyPotentialDrivenGrowth(
         player,
         ['macro', 'composure', 'synergy'],
-        78,
+        Math.round(78 * trnBonus.xpMultiplier),
         rng
       );
       player.stamina = clamp(player.stamina - 9, 0, 100);
@@ -130,8 +132,8 @@ export function performPlayerWeeklyAction(
     }
 
     case 'REST': {
-      const staminaGain = rng.nextInt(22, 30);
-      const moraleGain = rng.nextInt(6, 10);
+      const staminaGain = rng.nextInt(22, 30) + trnBonus.recoveryBonus;
+      const moraleGain = rng.nextInt(6, 10) + trnBonus.moraleBonus;
 
       player.stamina = clamp(player.stamina + staminaGain, 0, 100);
       player.morale = clamp(player.morale + moraleGain, 0, 100);

@@ -1,6 +1,14 @@
 /// <reference lib="webworker" />
 
 import { acceptManagerJobOffer } from '../core/boardEngine';
+import {
+  applySandboxEdit,
+  awardApexGems,
+  pullGachaBanner,
+  setActiveStadiumTheme,
+  toggleEquipTrainer,
+  unlockDlcPack,
+} from '../core/gachaDlcEngine';
 import { recordLeagueFixtureResult } from '../core/leagueEngine';
 import {
   advanceMatchPhase,
@@ -36,7 +44,10 @@ import {
   exportSaveToJson,
   importSaveFromJson,
   listSaveSlots,
+  loadAccountGachaDlc,
   loadWorldState,
+  mergeAccountGachaIntoState,
+  saveAccountGachaDlc,
   saveWorldState,
 } from '../storage/saveDatabase';
 import { WorldState } from '../types/worldState';
@@ -63,6 +74,9 @@ async function mutateAndPersist<T>(
   const draft = structuredClone(base);
   const result = mutator(draft);
   await saveWorldState(draft);
+  if (draft.gachaDlc) {
+    await saveAccountGachaDlc(draft.gachaDlc);
+  }
   currentState = draft;
   return { nextState: draft, result };
 }
@@ -72,9 +86,28 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
     case 'LIST_SAVES':
       return listSaveSlots();
 
+    case 'GET_ACCOUNT_DLC': {
+      return loadAccountGachaDlc();
+    }
+
     case 'NEW_GAME': {
+      const accountDlc = await loadAccountGachaDlc();
+      if (
+        cmd.payload.scenarioId === 'DEBT_RESCUE' &&
+        !accountDlc.unlockedDlcIds.includes('dlc_scenario_bankrupt')
+      ) {
+        throw new Error('DLC Scenario Debt Rescue belum dibuka. Buka terlebih dahulu di Gacha & DLC Plaza.');
+      }
+      if (
+        cmd.payload.scenarioId === 'WONDERKID_DYNASTY' &&
+        !accountDlc.unlockedDlcIds.includes('dlc_scenario_rookie')
+      ) {
+        throw new Error('DLC Scenario Wonderkid Dynasty belum dibuka. Buka terlebih dahulu di Gacha & DLC Plaza.');
+      }
       const next = createNewGameWorldState(cmd.payload);
+      mergeAccountGachaIntoState(next, accountDlc);
       await saveWorldState(next);
+      await saveAccountGachaDlc(next.gachaDlc!);
       currentState = next;
       activeMatch = null;
       return currentState;
@@ -85,6 +118,8 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
       if (!loaded) {
         throw new Error('Slot save tidak ditemukan di IndexedDB.');
       }
+      const accountDlc = await loadAccountGachaDlc();
+      mergeAccountGachaIntoState(loaded, accountDlc);
       currentState = loaded;
       activeMatch = null;
       return currentState;
@@ -375,6 +410,7 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
             ? { ...outcome, homeScore: outcome.awayScore, awayScore: outcome.homeScore }
             : outcome;
           recordLeagueFixtureResult(stateDraft, matchingFixture, alignedOutcome);
+          if (homeWon) awardApexGems(stateDraft, 120);
 
           for (const p of homeRoster) {
             p.careerMatches = (p.careerMatches ?? 0) + 1;
@@ -401,6 +437,9 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
 
         // Simpan dulu sebelum commit; jika save gagal, activeMatch & currentState tetap rollback utuh
         await saveWorldState(stateDraft);
+        if (stateDraft.gachaDlc) {
+          await saveAccountGachaDlc(stateDraft.gachaDlc);
+        }
         currentState = stateDraft;
       }
 
@@ -416,6 +455,44 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
       });
       if (accepted) activeMatch = null;
       return { accepted, state: nextState };
+    }
+
+    case 'GACHA_PULL': {
+      const { nextState, result: results } = await mutateAndPersist((draft) => {
+        const rng = new SeededRng(draft.prng);
+        const pulled = pullGachaBanner(draft, cmd.payload.banner, cmd.payload.count, rng);
+        evaluateMiaBriefing(draft);
+        return pulled;
+      });
+      return { state: nextState, results };
+    }
+
+    case 'TOGGLE_EQUIP_TRAINER': {
+      const { nextState } = await mutateAndPersist((draft) => {
+        toggleEquipTrainer(draft, cmd.payload.trainerId);
+      });
+      return nextState;
+    }
+
+    case 'UNLOCK_DLC_PACK': {
+      const { nextState, result: message } = await mutateAndPersist((draft) =>
+        unlockDlcPack(draft, cmd.payload.packId)
+      );
+      return { state: nextState, message };
+    }
+
+    case 'SET_STADIUM_THEME': {
+      const { nextState } = await mutateAndPersist((draft) => {
+        setActiveStadiumTheme(draft, cmd.payload.themeId);
+      });
+      return nextState;
+    }
+
+    case 'SANDBOX_EDIT': {
+      const { nextState, result: message } = await mutateAndPersist((draft) =>
+        applySandboxEdit(draft, cmd.payload)
+      );
+      return { state: nextState, message };
     }
 
     default: {

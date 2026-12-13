@@ -74,13 +74,26 @@ function createStandardDivision(config: {
       const momBoostHome = 1 + clamp(momentum, -100, 100) * 0.0012;
       const momBoostAway = 1 - clamp(momentum, -100, 100) * 0.0012;
 
+      // Fair-Randomness Bell Curve (simetris Home & Away, berpusat tepat di 1.00):
+      // Tim konsisten bermain stabil (±6%), tim volatile punya peluang clutch/upset lebih lebar (±12%).
+      const homeConsistency =
+        homeRoster.length > 0 ? avgTeamMetric(homeRoster, (p) => p.stats.consistency) : 60;
+      const awayConsistency =
+        awayRoster.length > 0 ? avgTeamMetric(awayRoster, (p) => p.stats.consistency) : 60;
+
+      const homeSpread = 0.06 + ((100 - clamp(homeConsistency, 1, 100)) / 100) * 0.06;
+      const awaySpread = 0.06 + ((100 - clamp(awayConsistency, 1, 100)) / 100) * 0.06;
+
+      const homeBellNoise = 1 + (rollNoise() + rollNoise() - 1) * homeSpread;
+      const awayBellNoise = 1 + (rollNoise() + rollNoise() - 1) * awaySpread;
+
       const homePower = Number(
         (
           computeRosterPower(homeRoster, weights) *
           homeMeta *
           counterHome *
           momBoostHome *
-          (0.92 + rollNoise() * 0.16)
+          homeBellNoise
         ).toFixed(1)
       );
 
@@ -90,7 +103,7 @@ function createStandardDivision(config: {
           awayMeta *
           counterAway *
           momBoostAway *
-          (0.92 + rollNoise() * 0.16)
+          awayBellNoise
         ).toFixed(1)
       );
 

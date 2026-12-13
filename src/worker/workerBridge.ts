@@ -1,4 +1,6 @@
+import { SandboxEditPayload } from '../core/gachaDlcEngine';
 import { MatchLiveModifiers } from '../core/matchEngine';
+import { DlcPackId, GachaBannerId, StadiumThemeId } from '../types/gachaDlc';
 import { NewGameOptions } from '../core/newGameFactory';
 import { FacilityKey, ManualTrainingFocus } from '../core/orgOperations';
 import { MatchDraftState } from '../data/heroPools';
@@ -158,6 +160,7 @@ export class SimWorkerBridge {
         'IMPORT_SAVE',
         'LIST_SAVES',
         'DELETE_SAVE',
+        'GET_ACCOUNT_DLC',
       ];
       if (
         this.needsRehydrate &&
@@ -259,6 +262,24 @@ export class SimWorkerBridge {
     return this.send({ type: 'ADVANCE_MATCH_PHASE', payload: { overrideHomeTactic, liveModifiers } });
   }
   public acceptJobOffer(offerId: string) { return this.send({ type: 'ACCEPT_JOB_OFFER', payload: { offerId } }); }
+  public pullGacha(banner: GachaBannerId, count: 1 | 10) {
+    return this.send({ type: 'GACHA_PULL', payload: { banner, count } });
+  }
+  public toggleEquipTrainer(trainerId: string) {
+    return this.send({ type: 'TOGGLE_EQUIP_TRAINER', payload: { trainerId } });
+  }
+  public unlockDlcPack(packId: DlcPackId) {
+    return this.send({ type: 'UNLOCK_DLC_PACK', payload: { packId } });
+  }
+  public setStadiumTheme(themeId: StadiumThemeId) {
+    return this.send({ type: 'SET_STADIUM_THEME', payload: { themeId } });
+  }
+  public sandboxEdit(payload: SandboxEditPayload) {
+    return this.send({ type: 'SANDBOX_EDIT', payload });
+  }
+  public getAccountDlc() {
+    return this.send({ type: 'GET_ACCOUNT_DLC' });
+  }
 
   public dispose(): void {
     this.disposed = true;

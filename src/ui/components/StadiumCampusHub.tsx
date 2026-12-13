@@ -15,7 +15,9 @@ export type CampusTargetTab =
   | 'STAFF'
   | 'MARKET'
   | 'MATCH'
-  | 'MIA_PROFILE';
+  | 'MIA_PROFILE'
+  | 'GACHA_DLC'
+  | 'LEADERBOARD';
 
 interface StadiumCampusHubProps {
   state: WorldState;
@@ -47,6 +49,37 @@ export const StadiumCampusHub: React.FC<StadiumCampusHubProps> = ({
   onPlayFixture,
 }) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const activeTheme = state.gachaDlc?.activeStadiumTheme ?? 'DEFAULT';
+  const themeColors =
+    activeTheme === 'NEON_TOKYO'
+      ? {
+          skyTop: '#1e1b4b',
+          skyMid: '#701a75',
+          skyBot: '#0f172a',
+          turf1: '#1e1b4b',
+          turf2: '#312e81',
+          turf3: '#0f172a',
+          roadDash: '#e879f9',
+        }
+      : activeTheme === 'WINTER_DOME'
+        ? {
+            skyTop: '#0c4a6e',
+            skyMid: '#38bdf8',
+            skyBot: '#bae6fd',
+            turf1: '#cbd5e1',
+            turf2: '#94a3b8',
+            turf3: '#64748b',
+            roadDash: '#38bdf8',
+          }
+        : {
+            skyTop: '#1e40af',
+            skyMid: '#0284c7',
+            skyBot: '#0f766e',
+            turf1: '#15803d',
+            turf2: '#166534',
+            turf3: '#14532d',
+            roadDash: '#fde047',
+          };
   const isManager = state.activeMode === 'MANAGER_CAREER';
   const absWeek = getAbsoluteWeek(state.date);
 
@@ -204,6 +237,22 @@ export const StadiumCampusHub: React.FC<StadiumCampusHubProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onNavigate('LEADERBOARD')}
+            className="bs-btn-cyan -skew-x-6 rounded-xl px-4 py-2.5 text-xs font-black uppercase disabled:opacity-50"
+          >
+            🌐 Global Leaderboard
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onNavigate('GACHA_DLC')}
+            className="bs-btn-rose -skew-x-6 rounded-xl px-4 py-2.5 text-xs font-black uppercase disabled:opacity-50"
+          >
+            🎰 Gacha & DLC (💎 {(state.gachaDlc?.apexGems ?? 0).toLocaleString('en-US')})
+          </button>
           {nextFixture && nextOpponent ? (
             <button
               type="button"
@@ -238,14 +287,14 @@ export const StadiumCampusHub: React.FC<StadiumCampusHubProps> = ({
           >
             <defs>
               <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#1e40af" />
-                <stop offset="42%" stopColor="#0284c7" />
-                <stop offset="100%" stopColor="#0f766e" />
+                <stop offset="0%" stopColor={themeColors.skyTop} />
+                <stop offset="42%" stopColor={themeColors.skyMid} />
+                <stop offset="100%" stopColor={themeColors.skyBot} />
               </linearGradient>
               <linearGradient id="turfGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#15803d" />
-                <stop offset="50%" stopColor="#166534" />
-                <stop offset="100%" stopColor="#14532d" />
+                <stop offset="0%" stopColor={themeColors.turf1} />
+                <stop offset="50%" stopColor={themeColors.turf2} />
+                <stop offset="100%" stopColor={themeColors.turf3} />
               </linearGradient>
               <linearGradient id="stadiumRoof" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#f8fafc" />
@@ -300,7 +349,7 @@ export const StadiumCampusHub: React.FC<StadiumCampusHubProps> = ({
               <path d="M500,360 L240,440" />
               <path d="M500,360 L775,415" />
             </g>
-            <g stroke="#fde047" strokeWidth="2.5" strokeDasharray="10 8" fill="none" opacity="0.8">
+            <g stroke={themeColors.roadDash} strokeWidth="2.5" strokeDasharray="10 8" fill="none" opacity="0.85">
               <path d="M500,200 L500,420" />
               <path d="M500,310 L200,295" />
               <path d="M500,310 L800,265" />
