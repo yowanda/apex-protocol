@@ -77,6 +77,24 @@ export function signPlayerToOrg(state: WorldState, playerId: PlayerId): void {
     throw new Error(`Buka divisi ${player.division.toUpperCase()} terlebih dahulu.`);
   }
 
+  const divMod = DIVISION_REGISTRY[player.division];
+  const maxRosterCap = divMod.rosterSize + 2;
+  if ((org.rosters[player.division]?.length ?? 0) >= maxRosterCap) {
+    throw new Error(
+      `Roster ${divMod.displayName} penuh (maks ${maxRosterCap} pemain). Lepas cadangan terlebih dahulu.`
+    );
+  }
+
+  if (player.orgId && state.organizations[player.orgId]) {
+    const seller = state.organizations[player.orgId];
+    const sellerCount = seller.rosters[player.division]?.length ?? 0;
+    if (sellerCount <= divMod.rosterSize) {
+      throw new Error(
+        `${seller.name} menolak menjual ${player.name} karena tidak memiliki pemain pengganti di ${divMod.displayName}.`
+      );
+    }
+  }
+
   const fee = calculateTransferFee(player);
   if (org.budget < fee) {
     throw new Error(`Kas tidak cukup. Butuh $${fee.toLocaleString('en-US')}.`);
@@ -125,6 +143,20 @@ export function releasePlayerFromOrg(state: WorldState, playerId: PlayerId): voi
   player.morale = clamp(player.morale - 10, 0, 100);
 }
 
+export function getRenewContractCost(player: PlayerEntity): {
+  nextSalary: number;
+  signingBonus: number;
+  canRenew: boolean;
+} {
+  const avg = getPlayerAverageStat(player);
+  const nextSalary = avg >= 72 ? Math.round(player.weeklySalary * 1.08) : player.weeklySalary;
+  return {
+    nextSalary,
+    signingBonus: nextSalary,
+    canRenew: player.contractWeeksLeft <= 14,
+  };
+}
+
 export function renewPlayerContract(state: WorldState, playerId: PlayerId): void {
   const org = requireManagedOrg(state);
   const player = state.players[playerId];
@@ -132,9 +164,12 @@ export function renewPlayerContract(state: WorldState, playerId: PlayerId): void
     throw new Error('Pemain tidak terdaftar di organisasimu.');
   }
 
-  const avg = getPlayerAverageStat(player);
-  const nextSalary = avg >= 72 ? Math.round(player.weeklySalary * 1.08) : player.weeklySalary;
-  const signingBonus = nextSalary;
+  const { nextSalary, signingBonus, canRenew } = getRenewContractCost(player);
+  if (!canRenew) {
+    throw new Error(
+      `Kontrak ${player.name} masih panjang (${player.contractWeeksLeft} mg). Perpanjangan dibuka saat sisa <= 14 minggu.`
+    );
+  }
 
   if (org.budget < signingBonus) {
     throw new Error(
@@ -144,8 +179,32 @@ export function renewPlayerContract(state: WorldState, playerId: PlayerId): void
 
   org.budget -= signingBonus;
   player.weeklySalary = nextSalary;
-  player.contractWeeksLeft += 28;
+  player.contractWeeksLeft = Math.min(42, player.contractWeeksLeft + 28);
   player.morale = clamp(player.morale + 7, 0, 100);
+}
+
+export function fireStaffFromOrg(state: WorldState, staffId: string): void {
+  const org = requireManagedOrg(state);
+  const staff = state.staff[staffId];
+  if (!staff || staff.orgId !== org.id) {
+    throw new Error('Staf tidak terdaftar di organisasimu.');
+  }
+
+  org.staffIds = org.staffIds.filter((id) => id !== staffId);
+  staff.orgId = null;
+  staff.assignedDivision = null;
+  staff.contractWeeksLeft = 0;
+
+  // Reset semua delegasi yang sebelumnya dipegang staf ini kembali ke PLAYER
+  for (const divId of org.activeDivisions) {
+    const cfg = org.delegation[divId];
+    if (!cfg) continue;
+    if (cfg.trainingSchedule === staffId) cfg.trainingSchedule = 'PLAYER';
+    if (cfg.scrimBooking === staffId) cfg.scrimBooking = 'PLAYER';
+    if (cfg.mediaResponses === staffId) cfg.mediaResponses = 'PLAYER';
+    if (cfg.minorContracts === staffId) cfg.minorContracts = 'PLAYER';
+    if (cfg.matchControl === staffId) cfg.matchControl = 'PLAYER';
+  }
 }
 
 export function signSponsorContract(state: WorldState, templateId: string): void {

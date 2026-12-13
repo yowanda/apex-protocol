@@ -94,7 +94,7 @@ export function rollWeeklyEvent(
   templates: readonly RandomEventTemplate[],
   rng: SeededRng
 ): HydratedEventInstance | null {
-  if (state.pendingEvent) return state.pendingEvent;
+  if (state.pendingEvent || state.board.isUnemployed) return state.pendingEvent;
 
   const mia = state.mia;
   mia.weeksSinceLastEvent += 1;
@@ -221,11 +221,15 @@ export function applyEventChoice(
     : [];
 
   if (eff.budgetDelta !== undefined) {
-    const amount = evaluateDynamicAmount(eff.budgetDelta, event.resolvedSlots);
+    const rawAmount = evaluateDynamicAmount(eff.budgetDelta, event.resolvedSlots);
     if (state.activeMode === 'MANAGER_CAREER' && org) {
-      org.budget += amount;
+      org.budget += rawAmount;
     } else if (state.activeMode === 'PLAYER_CAREER') {
-      state.playerCareer.personalWealth += amount;
+      const scaledPersonal = clamp(Math.round(rawAmount * 0.25), -3500, 4500);
+      state.playerCareer.personalWealth = Math.max(
+        0,
+        state.playerCareer.personalWealth + scaledPersonal
+      );
     }
   }
 
@@ -239,12 +243,19 @@ export function applyEventChoice(
     }
   }
 
+  const targetPlayerName = event.resolvedSlots['target'];
+  const targetedRoster =
+    typeof targetPlayerName === 'string'
+      ? roster.filter((p) => p.name === targetPlayerName)
+      : [];
+  const affectedPlayers = targetedRoster.length > 0 ? targetedRoster : roster;
+
   if (eff.moraleDelta || eff.staminaDelta) {
-    for (const p of roster) {
+    for (const p of affectedPlayers) {
       if (eff.moraleDelta) p.morale = clamp(p.morale + eff.moraleDelta, 0, 100);
       if (eff.staminaDelta) {
         p.stamina = clamp(p.stamina + eff.staminaDelta, 0, 100);
-        if (p.stamina <= 15) {
+        if (eff.staminaDelta < 0 && p.stamina <= 15) {
           state.mia.playerProfile.burnoutIncidents += 1;
         }
       }
@@ -272,13 +283,16 @@ export function applyEventChoice(
 
   // Eksekusi scrimEfficiencyDelta sebagai peningkatan makro/synergy nyata pada roster
   if (eff.scrimEfficiencyDelta && eff.scrimEfficiencyDelta !== 0) {
-    const statStep =
-      eff.scrimEfficiencyDelta >= 10 ? 2 : eff.scrimEfficiencyDelta > 0 ? 1 : -1;
-    for (const player of roster) {
+    const statStep = eff.scrimEfficiencyDelta > 0 ? 1 : -1;
+    const activeDiv = org?.activeDivisions[0];
+    const scrimTargets =
+      targetedRoster.length > 0
+        ? targetedRoster
+        : activeDiv
+          ? roster.filter((p) => p.division === activeDiv)
+          : roster;
+    for (const player of scrimTargets) {
       player.stats.macro = clamp(player.stats.macro + statStep, 1, player.potential);
-      if (statStep > 0) {
-        player.stats.synergy = clamp(player.stats.synergy + 1, 1, player.potential);
-      }
     }
   }
 

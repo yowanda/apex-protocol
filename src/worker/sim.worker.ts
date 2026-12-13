@@ -11,6 +11,7 @@ import {
 import { createNewGameWorldState } from '../core/newGameFactory';
 import {
   expandOrganizationDivision,
+  fireStaffFromOrg,
   releasePlayerFromOrg,
   renewPlayerContract,
   runManualDivisionTraining,
@@ -149,6 +150,19 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
       return state;
     }
 
+    case 'FIRE_STAFF': {
+      const state = requireState();
+      fireStaffFromOrg(state, cmd.payload.staffId);
+      evaluateMiaBriefing(state);
+      await saveWorldState(state);
+      return state;
+    }
+
+    case 'ABANDON_MATCH': {
+      activeMatch = null;
+      return { cleared: true };
+    }
+
     case 'UPDATE_DELEGATION': {
       const state = requireState();
       if (!state.controlledOrgId) throw new Error('Tidak ada organisasi aktif.');
@@ -278,6 +292,14 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
     case 'ADVANCE_MATCH_PHASE': {
       const state = requireState();
       if (!activeMatch) throw new Error('Tidak ada sesi pertandingan aktif.');
+      if (activeMatch.isFinished) {
+        return {
+          session: activeMatch,
+          phaseResult: null,
+          outcome: finalizeMatchOutcome(activeMatch),
+          state,
+        };
+      }
 
       const homeOrg = state.organizations[activeMatch.homeOrgId];
       const awayOrg = state.organizations[activeMatch.awayOrgId];
@@ -375,16 +397,26 @@ async function handleCommand(cmd: WorkerCommand): Promise<unknown> {
   }
 }
 
-self.onmessage = async (event: MessageEvent<WorkerRequestEnvelope>) => {
+let commandQueue: Promise<void> = Promise.resolve();
+
+const workerSelf = self as unknown as { onmessage: ((ev: MessageEvent<WorkerRequestEnvelope>) => void) | null; postMessage: (msg: WorkerResponseEnvelope) => void };
+
+workerSelf.onmessage = (event: MessageEvent<WorkerRequestEnvelope>) => {
   const { requestId, command } = event.data;
-  try {
-    const data = await handleCommand(command);
-    const response: WorkerResponseEnvelope = { requestId, ok: true, data };
-    self.postMessage(response);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Terjadi kesalahan pada Simulation Worker.';
-    const response: WorkerResponseEnvelope = { requestId, ok: false, error: message };
-    self.postMessage(response);
-  }
+  commandQueue = commandQueue
+    .then(async () => {
+      try {
+        const data = await handleCommand(command);
+        const response: WorkerResponseEnvelope = { requestId, ok: true, data };
+        workerSelf.postMessage(response);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Terjadi kesalahan pada Simulation Worker.';
+        const response: WorkerResponseEnvelope = { requestId, ok: false, error: message };
+        workerSelf.postMessage(response);
+      }
+    })
+    .catch(() => {
+      // Keep queue alive
+    });
 };

@@ -5,6 +5,7 @@ import {
   calculateTransferFee,
   FacilityKey,
   getPlayerAverageStat,
+  getRenewContractCost,
   MAX_ACTIVE_SPONSORS,
   MAX_FACILITY_LEVEL,
   SPONSOR_CATALOG,
@@ -64,6 +65,7 @@ export const MarketAndOpsView: React.FC<MarketAndOpsViewProps> = ({
   const [subTab, setSubTab] = useState<SubTab>('TRANSFER');
   const [divFilter, setDivFilter] = useState<DivisionId | 'ALL'>('ALL');
   const [onlyFreeAgents, setOnlyFreeAgents] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const allDivisions = Object.keys(DIVISION_REGISTRY) as DivisionId[];
   const expansionCost = calculateExpansionCost(org);
@@ -72,6 +74,7 @@ export const MarketAndOpsView: React.FC<MarketAndOpsViewProps> = ({
     .filter((p) => !p.isRetired && p.orgId !== org.id)
     .filter((p) => (divFilter === 'ALL' ? true : p.division === divFilter))
     .filter((p) => (onlyFreeAgents ? p.orgId === null : true))
+    .filter((p) => !searchQuery.trim() || p.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     .sort((a, b) => getPlayerAverageStat(b) - getPlayerAverageStat(a));
 
   const ownPlayers = Object.values(org.rosters)
@@ -117,6 +120,12 @@ export const MarketAndOpsView: React.FC<MarketAndOpsViewProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama pemain..."
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder:text-slate-500"
+                />
                 <select
                   value={divFilter}
                   onChange={(e) => setDivFilter(e.target.value as DivisionId | 'ALL')}
@@ -154,7 +163,7 @@ export const MarketAndOpsView: React.FC<MarketAndOpsViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {marketPlayers.slice(0, 20).map((player) => {
+                  {marketPlayers.slice(0, 60).map((player) => {
                     const fee = calculateTransferFee(player);
                     const divUnlocked = org.activeDivisions.includes(player.division);
                     const canAfford = org.budget >= fee;
@@ -233,14 +242,25 @@ export const MarketAndOpsView: React.FC<MarketAndOpsViewProps> = ({
                       </div>
                     </div>
                     <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        disabled={busy || org.budget < p.weeklySalary}
-                        onClick={() => onRenewContract(p.id)}
-                        className="rounded bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
-                      >
-                        Perpanjang
-                      </button>
+                      {(() => {
+                        const rc = getRenewContractCost(p);
+                        const canPay = org.budget >= rc.signingBonus;
+                        return (
+                          <button
+                            type="button"
+                            disabled={busy || !rc.canRenew || !canPay}
+                            onClick={() => onRenewContract(p.id)}
+                            title={
+                              !rc.canRenew
+                                ? 'Perpanjangan dibuka saat sisa kontrak <= 14 minggu'
+                                : `Bonus tanda tangan $${rc.signingBonus.toLocaleString('en-US')}`
+                            }
+                            className="rounded bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-40"
+                          >
+                            {rc.canRenew ? `Perpanjang ($${rc.signingBonus.toLocaleString('en-US')})` : 'Aman'}
+                          </button>
+                        );
+                      })()}
                       <button
                         type="button"
                         disabled={busy || !canRelease}

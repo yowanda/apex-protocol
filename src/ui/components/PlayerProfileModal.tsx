@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { calculateTransferFee, getPlayerAverageStat } from '../../core/orgOperations';
 import { DIVISION_REGISTRY } from '../../divisions';
 import { PlayerId } from '../../types/core';
@@ -32,6 +32,14 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   onRenewContract,
   onSignPlayer,
 }) => {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const org = player.orgId ? state.organizations[player.orgId] : null;
   const isOwnPlayer = player.orgId !== null && player.orgId === state.controlledOrgId;
   const isManager = state.activeMode === 'MANAGER_CAREER';
@@ -50,8 +58,13 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm sm:p-4"
+    >
+      <div className="flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl">
         {/* Top Banner */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-gradient-to-r from-slate-950 via-slate-900 to-cyan-950/40 px-6 py-5">
           <div className="flex items-center gap-4">
@@ -87,7 +100,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
         </div>
 
         {/* Content Body */}
-        <div className="grid gap-6 p-6 md:grid-cols-12">
+        <div className="grid flex-1 gap-6 overflow-y-auto p-5 md:grid-cols-12 sm:p-6">
           {/* Left: Radar + Condition */}
           <div className="flex flex-col gap-4 md:col-span-5">
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">

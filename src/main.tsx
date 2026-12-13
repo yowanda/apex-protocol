@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import './index.css';
 import { CommandCenterApp } from './ui/CommandCenterApp';
+import { ErrorBoundary } from './ui/components/ErrorBoundary';
 
 registerSW({
   immediate: true,
@@ -13,6 +14,8 @@ registerSW({
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <CommandCenterApp />
+    <ErrorBoundary>
+      <CommandCenterApp />
+    </ErrorBoundary>
   </React.StrictMode>
 );

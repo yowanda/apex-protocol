@@ -195,6 +195,15 @@ export function transferPlayerToOrg(state: WorldState, targetOrgId: OrgId): void
   const player = state.players[state.controlledPlayerId];
   if (!player || player.isRetired) throw new Error('Atlet tidak aktif.');
 
+  const currentAbs = getAbsoluteWeek(state.date);
+  const lastAbs = state.playerCareer.lastTransferAbsWeek ?? -999;
+  const weeksLeftCd = 14 - (currentAbs - lastAbs);
+  if (weeksLeftCd > 0) {
+    throw new Error(
+      `Cooldown transfer aktif: tunggu ${weeksLeftCd} minggu lagi sebelum pindah tim.`
+    );
+  }
+
   const offer = getAvailablePlayerTransferOffers(state).find((o) => o.orgId === targetOrgId);
   if (!offer || !offer.eligible) {
     throw new Error('Belum memenuhi syarat kontrak dari organisasi ini.');
@@ -216,7 +225,10 @@ export function transferPlayerToOrg(state: WorldState, targetOrgId: OrgId): void
   player.weeklySalary = offer.offeredSalary;
   player.contractWeeksLeft = 28;
   player.morale = clamp(player.morale + 10, 0, 100);
-  state.playerCareer.personalWealth += offer.signingBonus;
+  const bonusPaid = Math.min(offer.signingBonus, Math.max(0, Math.round(targetOrg.budget * 0.25)));
+  targetOrg.budget -= bonusPaid;
+  state.playerCareer.personalWealth += bonusPaid;
+  state.playerCareer.lastTransferAbsWeek = currentAbs;
   state.controlledOrgId = targetOrgId;
 }
 

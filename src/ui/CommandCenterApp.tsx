@@ -50,9 +50,30 @@ export const CommandCenterApp: React.FC = () => {
   const [playerName, setPlayerName] = useState('Raka "Apex"');
 
   useEffect(() => {
-    simBridge.getState().then((loaded) => {
-      if (loaded) setWorld(loaded);
-    });
+    let mounted = true;
+    (async () => {
+      try {
+        const active = await simBridge.getState();
+        if (mounted && active) {
+          setWorld(active);
+          return;
+        }
+        const saves = await simBridge.listSaves();
+        if (mounted && saves.length > 0) {
+          const latest = await simBridge.loadSave(saves[0].saveId);
+          if (mounted && latest) setWorld(latest);
+        }
+      } catch (err) {
+        if (mounted) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Gagal menghubungi Simulation Worker.'
+          );
+        }
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const runAction = async (fn: () => Promise<void>) => {
@@ -106,6 +127,19 @@ export const CommandCenterApp: React.FC = () => {
 
   const handleHireStaff = (staffId: StaffId, assignDiv: DivisionId | null) =>
     runAction(async () => setWorld(await simBridge.hireStaff(staffId, assignDiv)));
+
+  const handleFireStaff = (staffId: StaffId) =>
+    runAction(async () => {
+      setWorld(await simBridge.fireStaff(staffId));
+      setToastMsg('Staf telah dilepas dan tugas delegasi dikembalikan ke manual.');
+    });
+
+  const handleAbandonMatch = () =>
+    runAction(async () => {
+      await simBridge.abandonMatch();
+      setMatchSession(null);
+      setMatchOutcome(null);
+    });
 
   const handleUpdateDelegation = (divId: DivisionId, patch: Partial<DivisionDelegationConfig>) =>
     runAction(async () => setWorld(await simBridge.updateDelegation(divId, patch)));
@@ -228,6 +262,11 @@ export const CommandCenterApp: React.FC = () => {
             <PwaInstallButton />
           </div>
 
+          {errorMsg && (
+            <div className="mt-4 rounded-xl border border-rose-500/50 bg-rose-950/50 px-3.5 py-2 text-xs text-rose-200">
+              {errorMsg}
+            </div>
+          )}
           <div className="mt-6 space-y-4">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-400">
@@ -363,7 +402,30 @@ export const CommandCenterApp: React.FC = () => {
     return (
       <div className="flex min-h-screen items-center justify-center p-6 text-slate-100">
         <div className="w-full max-w-2xl rounded-2xl border border-rose-500/40 bg-slate-900 p-6">
-          <h1 className="text-xl font-black text-rose-400">Kontrak Diputus oleh CEO</h1>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-xl font-black text-rose-400">Kontrak Diputus oleh CEO</h1>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSaveManager(true)}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-cyan-400"
+              >
+                Save / Load
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorld(null)}
+                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              >
+                Karier Baru
+              </button>
+            </div>
+          </div>
+          {errorMsg && (
+            <div className="mt-3 rounded-lg border border-rose-500/50 bg-rose-950/50 px-3.5 py-2 text-xs text-rose-200">
+              {errorMsg}
+            </div>
+          )}
           <p className="mt-1 text-sm text-slate-300">
             Reputasi Manajer: {world.board.managerReputation}/100 · Pilih tawaran organisasi baru
             untuk melanjutkan karier endless.
@@ -403,6 +465,17 @@ export const CommandCenterApp: React.FC = () => {
             ))}
           </div>
         </div>
+        {showSaveManager && (
+          <SaveManagerModal
+            activeSaveId={world.saveMeta.saveId}
+            onLoaded={(loaded) => {
+              setWorld(loaded);
+              setActiveTab('OVERVIEW');
+            }}
+            onActiveDeleted={() => setWorld(null)}
+            onClose={() => setShowSaveManager(false)}
+          />
+        )}
       </div>
     );
   }
@@ -534,6 +607,17 @@ export const CommandCenterApp: React.FC = () => {
             <PwaInstallButton />
             <button
               type="button"
+              onClick={() => {
+                setWorld(null);
+                setMatchSession(null);
+                setMatchOutcome(null);
+              }}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-400 hover:border-slate-500 hover:text-white"
+            >
+              New Career
+            </button>
+            <button
+              type="button"
               onClick={() => setShowSaveManager(true)}
               className="rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:border-cyan-400 hover:text-white"
             >
@@ -619,6 +703,7 @@ export const CommandCenterApp: React.FC = () => {
                 org={org}
                 busy={busy}
                 onHireStaff={handleHireStaff}
+                onFireStaff={handleFireStaff}
                 onUpdateDelegation={handleUpdateDelegation}
               />
             )}
@@ -637,20 +722,19 @@ export const CommandCenterApp: React.FC = () => {
               />
             )}
 
-            {activeTab === 'MATCH' && org && (
-              <MatchCenterView
-                state={world}
-                org={org}
-                session={matchSession}
-                outcome={matchOutcome}
-                busy={busy}
-                onStartMatch={handleStartMatch}
-                onAdvancePhase={handleAdvanceMatchPhase}
-                onResetMatch={() => {
-                  setMatchSession(null);
-                  setMatchOutcome(null);
-                }}
-              />
+            {org && (activeTab === 'MATCH' || Boolean(matchSession)) && (
+              <div className={activeTab === 'MATCH' ? '' : 'hidden'}>
+                <MatchCenterView
+                  state={world}
+                  org={org}
+                  session={matchSession}
+                  outcome={matchOutcome}
+                  busy={busy}
+                  onStartMatch={handleStartMatch}
+                  onAdvancePhase={handleAdvanceMatchPhase}
+                  onResetMatch={handleAbandonMatch}
+                />
+              </div>
             )}
 
             {activeTab === 'MIA_PROFILE' && <MiaMemoryProfileView state={world} />}
@@ -661,7 +745,7 @@ export const CommandCenterApp: React.FC = () => {
               briefing={world.mia.currentBriefing}
               tensionScore={world.mia.tensionScore}
               delegationLogs={world.weeklyDelegationLogs}
-              onNavigate={(tab) => setActiveTab(tab)}
+              onNavigate={(tab) => setActiveTab(!isManager && (tab === 'STAFF' || tab === 'SQUAD') ? 'OVERVIEW' : tab)}
             />
           </div>
         </main>

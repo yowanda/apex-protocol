@@ -24,11 +24,20 @@ export interface NewGameOptions {
 }
 
 const AI_ORGS: readonly { name: string; code: string; tier: ProgressionTier; budget: number }[] = [
-  { name: 'Valkyrie Gaming', code: 'VLK', tier: 3, budget: 32000 },
-  { name: 'Kurogane Esports', code: 'KRG', tier: 3, budget: 28000 },
-  { name: 'Nova Syndicate', code: 'NVS', tier: 2, budget: 75000 },
-  { name: 'Aether Dominion', code: 'ATH', tier: 2, budget: 82000 },
-  { name: 'Titan Protocol', code: 'TTN', tier: 1, budget: 180000 },
+  // Tier 3 (3 AI + 1 User = 4 tim di Tier 3)
+  { name: 'Valkyrie Gaming', code: 'VLK', tier: 3, budget: 36000 },
+  { name: 'Kurogane Esports', code: 'KRG', tier: 3, budget: 34000 },
+  { name: 'Obsidian Wolves', code: 'OBW', tier: 3, budget: 32000 },
+  // Tier 2 (4 tim penuh)
+  { name: 'Nova Syndicate', code: 'NVS', tier: 2, budget: 85000 },
+  { name: 'Aether Dominion', code: 'ATH', tier: 2, budget: 88000 },
+  { name: 'Crimson Horizon', code: 'CRH', tier: 2, budget: 80000 },
+  { name: 'Solaris Vanguard', code: 'SLV', tier: 2, budget: 78000 },
+  // Tier 1 (4 tim penuh)
+  { name: 'Titan Protocol', code: 'TTN', tier: 1, budget: 190000 },
+  { name: 'Zenith Imperium', code: 'ZNT', tier: 1, budget: 185000 },
+  { name: 'Hyperion Prime', code: 'HYP', tier: 1, budget: 180000 },
+  { name: 'Eclipse Dynasty', code: 'ECL', tier: 1, budget: 175000 },
 ];
 
 const STAFF_NAMES = [
@@ -122,12 +131,7 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
   const allDivs = Object.keys(DIVISION_REGISTRY) as DivisionId[];
   AI_ORGS.forEach((template, idx) => {
     const orgId: OrgId = `org_ai_${idx + 1}`;
-    const activeDivs: DivisionId[] =
-      template.tier === 1
-        ? allDivs
-        : template.tier === 2
-          ? [options.startingDivision, allDivs.find((d) => d !== options.startingDivision) ?? 'fps']
-          : [options.startingDivision];
+    const activeDivs: DivisionId[] = allDivs;
 
     organizations[orgId] = {
       id: orgId,
@@ -149,8 +153,8 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
       sponsors: [
         {
           id: `sp_${orgId}_1`,
-          name: `${template.code} Partner`,
-          weeklyPayout: template.tier === 1 ? 14000 : template.tier === 2 ? 7500 : 3000,
+          name: `${template.code} Main Partner`,
+          weeklyPayout: template.tier === 1 ? 48000 : template.tier === 2 ? 26000 : 11000,
           weeksRemaining: 14,
           minReputationRequired: 10,
         },
@@ -169,12 +173,16 @@ export function createNewGameWorldState(options: NewGameOptions): WorldState {
       const rosterIds: string[] = [];
 
       mod.roles.forEach((role, roleIdx) => {
+        const validCustomRole =
+          options.customPlayerRole && mod.roles.includes(options.customPlayerRole)
+            ? options.customPlayerRole
+            : null;
         const isUserAvatar =
           options.mode === 'PLAYER_CAREER' &&
           org.id === userOrgId &&
           divId === options.startingDivision &&
-          ((options.customPlayerRole && role === options.customPlayerRole) ||
-            (!options.customPlayerRole && roleIdx === 0));
+          ((validCustomRole && role === validCustomRole) ||
+            (!validCustomRole && roleIdx === 0));
 
         const pId = isUserAvatar ? 'plr_user_main' : `plr_${playerCounter++}`;
         const entity = generateProceduralPlayer({

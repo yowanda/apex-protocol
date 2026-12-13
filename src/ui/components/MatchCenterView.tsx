@@ -75,6 +75,11 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
   );
 
   const [awayOrgId, setAwayOrgId] = useState<OrgId>(opponents[0]?.id ?? '');
+  useEffect(() => {
+    if (!opponents.some((o) => o.id === awayOrgId)) {
+      setAwayOrgId(opponents[0]?.id ?? '');
+    }
+  }, [selectedDiv, opponents, awayOrgId]);
   const [selectedTactic, setSelectedTactic] = useState<MatchTacticId>(mod.tactics[0]);
   const [mentality, setMentality] = useState<TeamMentality>('BALANCED');
   const [instruction, setInstruction] = useState<LiveInstruction>('STANDARD');
@@ -649,6 +654,15 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
             ))}
             <button
               type="button"
+              disabled={busy}
+              onClick={onResetMatch}
+              title="Keluar & batalkan sesi live match saat ini"
+              className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+            >
+              ✕ Keluar Match
+            </button>
+            <button
+              type="button"
               disabled={timeoutUsed || Boolean(activePlayEvent)}
               onClick={handleTacticalTimeout}
               className="ml-1 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 disabled:opacity-35"
@@ -884,7 +898,7 @@ export const MatchCenterView: React.FC<MatchCenterViewProps> = ({
       {/* INTERACTIVE FAIR LIVE PLAY EVENT MODAL */}
       {activePlayEvent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-xl rounded-2xl border-2 border-cyan-500/70 bg-slate-900 p-6 shadow-[0_0_45px_rgba(34,211,238,0.22)]">
+          <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border-2 border-cyan-500/70 bg-slate-900 p-5 shadow-[0_0_45px_rgba(34,211,238,0.22)] sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2 rounded-full bg-rose-500/20 px-3 py-1 text-[11px] font-black tracking-wider text-rose-300 uppercase">
                 <span className="h-2 w-2 animate-ping rounded-full bg-rose-400" />

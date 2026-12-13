@@ -31,10 +31,8 @@ export const PwaInstallButton: React.FC = () => {
 
   const handleInstall = async () => {
     await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setDeferredPrompt(null);
-    }
+    await deferredPrompt.userChoice;
+    setDeferredPrompt(null);
   };
 
   return (

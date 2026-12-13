@@ -20,6 +20,8 @@ export type WorkerCommand =
   | { type: 'ADVANCE_WEEK' }
   | { type: 'RESOLVE_EVENT'; payload: { choiceId: string } }
   | { type: 'HIRE_STAFF'; payload: { staffId: StaffId; assignDivision: DivisionId | null } }
+  | { type: 'FIRE_STAFF'; payload: { staffId: StaffId } }
+  | { type: 'ABANDON_MATCH' }
   | {
       type: 'UPDATE_DELEGATION';
       payload: { divisionId: DivisionId; patch: Partial<DivisionDelegationConfig> };
@@ -57,6 +59,8 @@ export type WorkerPayloadMap = {
   ADVANCE_WEEK: { state: WorldState; tick: WeeklyTickResult };
   RESOLVE_EVENT: WorldState;
   HIRE_STAFF: WorldState;
+  FIRE_STAFF: WorldState;
+  ABANDON_MATCH: { cleared: boolean };
   UPDATE_DELEGATION: WorldState;
   SIGN_PLAYER: WorldState;
   RELEASE_PLAYER: WorldState;

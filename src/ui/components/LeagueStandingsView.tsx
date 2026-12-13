@@ -18,7 +18,7 @@ export const LeagueStandingsView: React.FC<LeagueStandingsViewProps> = ({
     userOrg?.activeDivisions[0] ?? 'moba'
   );
   const [selectedTier, setSelectedTier] = useState<ProgressionTier>(
-    userOrg && userOrg.tier !== 4 ? userOrg.tier : 3
+    userOrg ? (userOrg.tier === 4 ? 1 : userOrg.tier) : 3
   );
 
   const allDivisions = Object.keys(DIVISION_REGISTRY) as DivisionId[];

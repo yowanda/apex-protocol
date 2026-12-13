@@ -78,6 +78,10 @@ export function acceptManagerJobOffer(state: WorldState, offerId: string): boole
 
   const absWeek = getAbsoluteWeek(state.date);
   state.controlledOrgId = offer.orgId;
+  const targetOrg = state.organizations[offer.orgId];
+  if (targetOrg && targetOrg.budget < 20000) {
+    targetOrg.budget = Math.max(20000, offer.startingBudget);
+  }
   state.board.isUnemployed = false;
   state.board.ceoTrust = 65;
   state.board.targetWinRate = offer.expectedWinRate;
@@ -151,6 +155,9 @@ export function evaluateWeeklyBoardConfidence(
 
   if (board.activeUltimatum) {
     const ult = board.activeUltimatum;
+    if (ult.weeksRemaining !== undefined) {
+      ult.weeksRemaining = Math.max(0, ult.weeksRemaining - 1);
+    }
 
     if (ult.winsAchieved >= ult.winsRequired) {
       board.activeUltimatum = null;
@@ -164,7 +171,7 @@ export function evaluateWeeklyBoardConfidence(
       };
     }
 
-    if (ult.matchesRemaining === 0 && ult.winsAchieved < ult.winsRequired) {
+    if ((ult.matchesRemaining === 0 || ult.weeksRemaining === 0) && ult.winsAchieved < ult.winsRequired) {
       const formerOrgId = org.id;
       board.activeUltimatum = null;
       board.isUnemployed = true;
@@ -191,6 +198,7 @@ export function evaluateWeeklyBoardConfidence(
           ? 'Defisit kas berkepanjangan dan performa tim di bawah target.'
           : `Win rate tim jauh di bawah ekspektasi CEO (${Math.round(board.targetWinRate * 100)}%).`,
       matchesRemaining: 4,
+      weeksRemaining: 6,
       winsRequired: 2,
       winsAchieved: 0,
       issuedAtSeason: state.date.season,

@@ -199,13 +199,14 @@ export function generatePlayoffFinals(state: WorldState): void {
     );
     if (alreadyHasFinal) continue;
 
-    const semis = league.schedule.filter(
-      (fx) =>
-        fx.season === state.date.season &&
-        fx.stage === 'PLAYOFF_SEMI' &&
-        fx.status === 'COMPLETED' &&
-        Boolean(fx.winnerOrgId)
+    const allSemis = league.schedule.filter(
+      (fx) => fx.season === state.date.season && fx.stage === 'PLAYOFF_SEMI'
     );
+    // Jangan bentuk Final sebelum semua Semifinal yang dijadwalkan selesai
+    if (allSemis.length > 0 && allSemis.some((fx) => fx.status !== 'COMPLETED')) {
+      continue;
+    }
+    const semis = allSemis.filter((fx) => Boolean(fx.winnerOrgId));
 
     let finalistHome: OrgId | undefined;
     let finalistAway: OrgId | undefined;

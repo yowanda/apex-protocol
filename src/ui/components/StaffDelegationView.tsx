@@ -8,6 +8,7 @@ interface StaffDelegationViewProps {
   org: OrganizationEntity;
   busy: boolean;
   onHireStaff: (staffId: StaffId, assignDivision: DivisionId | null) => void;
+  onFireStaff: (staffId: StaffId) => void;
   onUpdateDelegation: (
     divisionId: DivisionId,
     patch: Partial<DivisionDelegationConfig>
@@ -27,6 +28,7 @@ export const StaffDelegationView: React.FC<StaffDelegationViewProps> = ({
   org,
   busy,
   onHireStaff,
+  onFireStaff,
   onUpdateDelegation,
 }) => {
   const [selectedDiv, setSelectedDiv] = useState<DivisionId>(org.activeDivisions[0] ?? 'moba');
@@ -93,6 +95,40 @@ export const StaffDelegationView: React.FC<StaffDelegationViewProps> = ({
             </div>
           ))}
         </div>
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+        <h2 className="mb-1 text-base font-bold text-white">Staf Aktif Organisasi ({hiredStaff.length})</h2>
+        <p className="mb-3 text-xs text-slate-400">
+          Kontrak staf berakhir otomatis saat sisa minggu mencapai 0, atau bisa diakhiri kapan saja.
+        </p>
+        {hiredStaff.length === 0 ? (
+          <p className="text-xs text-slate-500">Belum ada asisten manajer yang direkrut.</p>
+        ) : (
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {hiredStaff.map((st) => (
+              <div
+                key={st.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/75 p-3 text-xs"
+              >
+                <div>
+                  <div className="font-bold text-white">{st.name}</div>
+                  <div className="text-[11px] text-slate-400">
+                    ${st.weeklySalary.toLocaleString('en-US')}/mg · Sisa {st.contractWeeksLeft} mg · Adm {st.stats.administration}/20
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onFireStaff(st.id)}
+                  className="rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-300 hover:bg-rose-500/30 disabled:opacity-40"
+                >
+                  Lepas Staf
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">

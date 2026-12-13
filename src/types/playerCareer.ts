@@ -18,6 +18,7 @@ export interface PlayerCareerState {
   personalWealth: number;
   weeklyActionLogs: PlayerActionLogEntry[];
   retiredFromPlayerId: string | null;
+  lastTransferAbsWeek?: number;
 }
 
 export interface RetireToManagerOptions {

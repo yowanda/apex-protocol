@@ -63,31 +63,69 @@ function pruneExpiredFlags(state: WorldState): void {
 }
 
 function processWeeklyEconomyAndRecovery(state: WorldState): void {
+  const isOffSeason = state.date.phase === 'OFF_SEASON';
+
   for (const org of Object.values(state.organizations)) {
+    // AI Auto-Sponsor Renewal agar ekonomi AI tidak runtuh setelah Musim 1
+    const isManagedByUser =
+      state.activeMode === 'MANAGER_CAREER' && org.id === state.controlledOrgId;
+
+    if (!isManagedByUser && org.sponsors.length === 0) {
+      const payoutByTier =
+        org.tier === 1 || org.tier === 4 ? 48000 : org.tier === 2 ? 26000 : 11000;
+      org.sponsors.push({
+        id: `sp_ai_${org.id}_s${state.date.season}w${state.date.week}`,
+        name: `${org.shortCode} Global Partner`,
+        weeklyPayout: payoutByTier + Math.round(org.brandReputation * 60),
+        weeksRemaining: 14,
+        minReputationRequired: 10,
+      });
+    }
+
+    // Deduplikasi & bersihkan pemain hantu/pensiun sebelum hitung gaji
+    const uniqueActiveRosterIds = Array.from(
+      new Set(
+        Object.values(org.rosters)
+          .flat()
+          .filter((id): id is string => {
+            if (!id) return false;
+            const p = state.players[id];
+            return Boolean(p) && !p.isRetired && p.orgId === org.id;
+          })
+      )
+    );
+
     const sponsorIncome = org.sponsors.reduce((sum, sp) => sum + sp.weeklyPayout, 0);
     const mediaIncome =
       org.facilities.mediaStudioLevel * 450 + Math.round(org.brandReputation * 15);
+    const wageMultiplier = isOffSeason ? 0.5 : 1.0;
 
-    const rosterIds = Object.values(org.rosters).flat().filter((id): id is string => Boolean(id));
-    const playerWages = rosterIds.reduce(
-      (sum, id) => sum + (state.players[id]?.weeklySalary ?? 0),
-      0
+    const playerWages = Math.round(
+      uniqueActiveRosterIds.reduce(
+        (sum, id) => sum + (state.players[id]?.weeklySalary ?? 0),
+        0
+      ) * wageMultiplier
     );
-    const staffWages = org.staffIds.reduce(
-      (sum, id) => sum + (state.staff[id]?.weeklySalary ?? 0),
-      0
+    const staffWages = Math.round(
+      org.staffIds.reduce((sum, id) => sum + (state.staff[id]?.weeklySalary ?? 0), 0) *
+        wageMultiplier
     );
 
     org.budget += sponsorIncome + mediaIncome - playerWages - staffWages;
+
+    // Lantai restrukturisasi AI agar tidak defisit ratusan ribu tanpa batas
+    if (!isManagedByUser && org.budget < -25000) {
+      org.budget = 15000;
+    }
 
     org.sponsors = org.sponsors
       .map((sp) => ({ ...sp, weeksRemaining: sp.weeksRemaining - 1 }))
       .filter((sp) => sp.weeksRemaining > 0);
 
-    const staminaRecovery = 4 + org.facilities.gamingHouseLevel * 2;
+    const staminaRecovery = (isOffSeason ? 12 : 4) + org.facilities.gamingHouseLevel * 2;
     const mentalStability = org.facilities.psychologistLevel;
 
-    for (const playerId of rosterIds) {
+    for (const playerId of uniqueActiveRosterIds) {
       const p = state.players[playerId];
       if (!p || p.isRetired) continue;
 
@@ -106,10 +144,30 @@ function processWeeklyEconomyAndRecovery(state: WorldState): void {
       }
     }
 
+    // Kedaluwarsa kontrak staf (KRITIS #11)
+    const expiredStaffIds: string[] = [];
     for (const staffId of org.staffIds) {
       const s = state.staff[staffId];
       if (!s) continue;
       s.contractWeeksLeft = Math.max(0, s.contractWeeksLeft - 1);
+      if (s.contractWeeksLeft === 0) {
+        expiredStaffIds.push(staffId);
+        s.orgId = null;
+        s.assignedDivision = null;
+      }
+    }
+    if (expiredStaffIds.length > 0) {
+      const expSet = new Set(expiredStaffIds);
+      org.staffIds = org.staffIds.filter((id) => !expSet.has(id));
+      for (const divId of org.activeDivisions) {
+        const cfg = org.delegation[divId];
+        if (!cfg) continue;
+        if (expSet.has(cfg.trainingSchedule)) cfg.trainingSchedule = 'PLAYER';
+        if (expSet.has(cfg.scrimBooking)) cfg.scrimBooking = 'PLAYER';
+        if (expSet.has(cfg.mediaResponses)) cfg.mediaResponses = 'PLAYER';
+        if (expSet.has(cfg.minorContracts)) cfg.minorContracts = 'PLAYER';
+        if (expSet.has(cfg.matchControl)) cfg.matchControl = 'PLAYER';
+      }
     }
   }
 }
@@ -226,7 +284,7 @@ function refillAiRostersFromFreeAgents(state: WorldState, rng: SeededRng): void 
   );
 
   for (const org of Object.values(state.organizations)) {
-    if (org.id === state.controlledOrgId) continue;
+    if (state.activeMode === 'MANAGER_CAREER' && org.id === state.controlledOrgId) continue;
 
     for (const divId of org.activeDivisions) {
       const mod = DIVISION_REGISTRY[divId];
@@ -303,7 +361,7 @@ export function advanceWeek(
   const delegationReports = runWeeklyStaffDelegations(state, rng);
   const weeklyMatchResults = simulateWeeklyLeagueMatches(state, rng);
   processWeeklyEconomyAndRecovery(state);
-  const boardEvaluation = evaluateWeeklyBoardConfidence(state, rng);
+  const boardEvaluation = state.date.phase === 'OFF_SEASON' ? emptyBoard : evaluateWeeklyBoardConfidence(state, rng);
 
   const enteredOffSeason = advanceCalendar(state);
   processWeeklyPlayerCareerReset(state);

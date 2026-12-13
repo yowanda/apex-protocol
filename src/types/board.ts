@@ -4,6 +4,7 @@ export interface BoardUltimatum {
   id: string;
   reason: string;
   matchesRemaining: number;
+  weeksRemaining?: number;
   winsRequired: number;
   winsAchieved: number;
   issuedAtSeason: number;
