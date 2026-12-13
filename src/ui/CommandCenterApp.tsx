@@ -352,7 +352,7 @@ export const CommandCenterApp: React.FC = () => {
               <TeamCrest orgId="org_user" shortCode={orgCode || 'APX'} size={58} />
               <div>
                 <span className="-skew-x-6 inline-block rounded bg-gradient-to-r from-yellow-300 to-amber-500 px-2.5 py-0.5 font-mono text-[10px] font-black text-slate-950 uppercase shadow">
-                  ESPORTS SUPERSTARS · v8.2
+                  ESPORTS SUPERSTARS · v8.3
                 </span>
                 <h1 className="mt-1 bg-gradient-to-b from-white via-yellow-100 to-amber-300 bg-clip-text text-3xl font-black italic tracking-tight text-transparent drop-shadow">
                   APEX PROTOCOL
